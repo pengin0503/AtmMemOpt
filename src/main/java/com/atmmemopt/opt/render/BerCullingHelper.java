@@ -2,6 +2,7 @@ package com.atmmemopt.opt.render;
 
 import com.atmmemopt.config.AtmMemOptConfig;
 import net.minecraft.client.Camera;
+import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.entity.BeaconBlockEntity;
@@ -41,10 +42,13 @@ public final class BerCullingHelper {
     private static final int VANILLA_DEFAULT_VIEW_DISTANCE = 64;
 
     private static final LongAdder CULLED_COUNT = new LongAdder();
+    private static final LongAdder SHADOW_CULLED_COUNT = new LongAdder();
     private static final LongAdder RENDERED_COUNT = new LongAdder();
 
     private static volatile int cachedMaxDist = 48;
     private static volatile double cachedMaxDistSq = 48.0D * 48.0D;
+    private static volatile int cachedShadowMaxDist = 24;
+    private static volatile double cachedShadowMaxDistSq = 24.0D * 24.0D;
     private static volatile List<? extends String> cachedWhitelist = List.of();
     private static volatile boolean configLoaded = false;
 
@@ -62,6 +66,18 @@ public final class BerCullingHelper {
     private static volatile ClassValue<ClassValue<Boolean>> whitelistCache = createWhitelistCache();
 
     private static final ConcurrentHashMap<Class<?>, BerStats> CLASS_STATS = new ConcurrentHashMap<>();
+
+    /** Fast O(1) JVM-intrinsic stats lookup replacing per-render ConcurrentHashMap.get(Class). */
+    private static volatile ClassValue<BerStats> statsCache = createStatsCache();
+
+    private static ClassValue<BerStats> createStatsCache() {
+        return new ClassValue<>() {
+            @Override
+            protected BerStats computeValue(Class<?> type) {
+                return CLASS_STATS.computeIfAbsent(type, k -> new BerStats());
+            }
+        };
+    }
 
     private static ClassValue<ClassValue<Boolean>> createWhitelistCache() {
         return new ClassValue<>() {
@@ -107,10 +123,16 @@ public final class BerCullingHelper {
      * Called on ModConfigEvent.Loading and ModConfigEvent.Reloading.
      */
     public static void refreshConfig() {
+        if (!AtmMemOptConfig.isSpecLoaded()) {
+            return;
+        }
         try {
             int dist = AtmMemOptConfig.BER_CULLING_DISTANCE.get();
+            int shadowDist = AtmMemOptConfig.BER_SHADOW_CULLING_DISTANCE.get();
             cachedMaxDist = dist;
             cachedMaxDistSq = (double) dist * (double) dist;
+            cachedShadowMaxDist = shadowDist;
+            cachedShadowMaxDistSq = shadowDist > 0 ? (double) shadowDist * (double) shadowDist : 0.0D;
             cachedWhitelist = List.copyOf(AtmMemOptConfig.BER_CULLING_WHITELIST.get());
             whitelistCache = createWhitelistCache();
             configLoaded = true;
@@ -160,6 +182,60 @@ public final class BerCullingHelper {
         }
     }
 
+    /**
+     * Distance-first hot path: ~98.8% of BlockEntities are within range, so checking pure
+     * primitive squared distance BEFORE getRenderer() / whitelist / shouldRenderOffScreen()
+     * eliminates millions of HashMap and virtual calls on the render thread.
+     */
+    public static <E extends BlockEntity> boolean shouldCull(
+            E blockEntity,
+            BlockEntityRenderDispatcher dispatcher,
+            Camera camera
+    ) {
+        if (blockEntity == null || camera == null) {
+            return false;
+        }
+        ensureConfigLoaded();
+
+        BlockPos pos = blockEntity.getBlockPos();
+        Vec3 cam = camera.getPosition();
+        double dx = (pos.getX() + 0.5D) - cam.x;
+        double dy = (pos.getY() + 0.5D) - cam.y;
+        double dz = (pos.getZ() + 0.5D) - cam.z;
+        double distSq = dx * dx + dy * dy + dz * dz;
+
+        boolean shadowPass = cachedShadowMaxDist > 0 && IrisShadowStateBridge.isShadowPassActive();
+        double effectiveMaxDistSq = shadowPass
+                ? Math.min(cachedMaxDistSq, cachedShadowMaxDistSq)
+                : cachedMaxDistSq;
+
+        Class<?> type = blockEntity.getClass();
+        if (distSq <= effectiveMaxDistSq) {
+            recordRendered(type);
+            return false;
+        }
+
+        // Only far BlockEntities (~1.2%) pay for getRenderer() + exemption checks.
+        BlockEntityRenderer<E> renderer = dispatcher != null ? dispatcher.getRenderer(blockEntity) : null;
+        if (renderer == null) {
+            return true;
+        }
+        if (isWhitelisted(type, renderer.getClass())
+                || renderer.shouldRenderOffScreen(blockEntity)
+                || renderer.getViewDistance() > VANILLA_DEFAULT_VIEW_DISTANCE
+                || hasInfiniteRenderBox(renderer, blockEntity)) {
+            recordRendered(type);
+            return false;
+        }
+
+        CULLED_COUNT.increment();
+        if (shadowPass) {
+            SHADOW_CULLED_COUNT.increment();
+        }
+        getOrCreateStats(type).culled.increment();
+        return true;
+    }
+
     public static <E extends BlockEntity> boolean shouldCull(
             E blockEntity,
             BlockEntityRenderer<E> renderer,
@@ -169,50 +245,48 @@ public final class BerCullingHelper {
             return false;
         }
         ensureConfigLoaded();
-        Class<?> type = blockEntity.getClass();
-        // Decide the whitelist first so exempt renderers avoid shouldRenderOffScreen().
-        if (isWhitelisted(type, renderer != null ? renderer.getClass() : null)
-                || (renderer != null && renderer.shouldRenderOffScreen(blockEntity))) {
-            recordRendered(type);
-            return false;
-        }
 
         BlockPos pos = blockEntity.getBlockPos();
         Vec3 cam = camera.getPosition();
         double dx = (pos.getX() + 0.5D) - cam.x;
         double dy = (pos.getY() + 0.5D) - cam.y;
         double dz = (pos.getZ() + 0.5D) - cam.z;
+        double distSq = dx * dx + dy * dy + dz * dz;
 
-        if ((dx * dx + dy * dy + dz * dz) > cachedMaxDistSq) {
-            // Only a *declared* view distance above the vanilla default warrants an exemption;
-            // Math.max(maxDist, getViewDistance()) would exempt every default renderer (64).
-            if (renderer != null && renderer.getViewDistance() > VANILLA_DEFAULT_VIEW_DISTANCE) {
-                return false;
-            }
-            // AABB.INFINITE declares "visible everywhere"; check it only for BEs that
-            // would otherwise be culled, avoiding an AABB allocation on the near path.
-            if (renderer != null && hasInfiniteRenderBox(renderer, blockEntity)) {
-                return false;
-            }
-            CULLED_COUNT.increment();
-            getOrCreateStats(type).culled.increment();
-            return true;
+        boolean shadowPass = cachedShadowMaxDist > 0 && IrisShadowStateBridge.isShadowPassActive();
+        double effectiveMaxDistSq = shadowPass
+                ? Math.min(cachedMaxDistSq, cachedShadowMaxDistSq)
+                : cachedMaxDistSq;
+
+        Class<?> type = blockEntity.getClass();
+        if (distSq <= effectiveMaxDistSq) {
+            recordRendered(type);
+            return false;
         }
-        recordRendered(type);
-        return false;
+
+        if (isWhitelisted(type, renderer != null ? renderer.getClass() : null)
+                || (renderer != null && renderer.shouldRenderOffScreen(blockEntity))
+                || (renderer != null && renderer.getViewDistance() > VANILLA_DEFAULT_VIEW_DISTANCE)
+                || (renderer != null && hasInfiniteRenderBox(renderer, blockEntity))) {
+            recordRendered(type);
+            return false;
+        }
+
+        CULLED_COUNT.increment();
+        if (shadowPass) {
+            SHADOW_CULLED_COUNT.increment();
+        }
+        getOrCreateStats(type).culled.increment();
+        return true;
     }
 
     private static void recordRendered(Class<?> type) {
         RENDERED_COUNT.increment();
-        getOrCreateStats(type).rendered.increment();
+        statsCache.get(type).rendered.increment();
     }
 
     private static BerStats getOrCreateStats(Class<?> type) {
-        BerStats stats = CLASS_STATS.get(type);
-        if (stats != null) {
-            return stats;
-        }
-        return CLASS_STATS.computeIfAbsent(type, k -> new BerStats());
+        return statsCache.get(type);
     }
 
     public static int getCachedMaxDist() {
@@ -224,6 +298,15 @@ public final class BerCullingHelper {
         return CULLED_COUNT.sum();
     }
 
+    public static long getShadowCulledCount() {
+        return SHADOW_CULLED_COUNT.sum();
+    }
+
+    public static int getCachedShadowMaxDist() {
+        ensureConfigLoaded();
+        return cachedShadowMaxDist;
+    }
+
     public static long getRenderedCount() {
         return RENDERED_COUNT.sum();
     }
@@ -231,6 +314,7 @@ public final class BerCullingHelper {
     /** Drops strong Class keys from diagnostic stats (e.g. on logout/world stop) without resetting totals. */
     public static void clearClassStats() {
         CLASS_STATS.clear();
+        statsCache = createStatsCache();
     }
 
     public static int getClassStatsSize() {

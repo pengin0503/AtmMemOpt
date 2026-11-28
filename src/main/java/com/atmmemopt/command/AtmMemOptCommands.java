@@ -111,10 +111,12 @@ public final class AtmMemOptCommands {
         )).withStyle(ChatFormatting.GREEN));
 
         sendAndLog(source, logBuf, Component.literal(String.format(
-                "M9a/b (Render Opt): berCull=%s (dist=%d, culled=%d, rendered=%d, classStats=%d, cacheEvals=%d), unfocusedFps=%s (%dfps)",
+                "M9a/b (Render Opt): berCull=%s (dist=%d/shadow=%d, culled=%d [shadow=%d], rendered=%d, classStats=%d, cacheEvals=%d), unfocusedFps=%s (%dfps)",
                 AtmMemOptServerCommands.formatModuleState("M9a", AtmMemOptConfig.ENABLE_BER_DISTANCE_CULLING.get()),
                 BerCullingHelper.getCachedMaxDist(),
+                BerCullingHelper.getCachedShadowMaxDist(),
                 BerCullingHelper.getCulledCount(),
+                BerCullingHelper.getShadowCulledCount(),
                 BerCullingHelper.getRenderedCount(),
                 BerCullingHelper.getClassStatsSize(),
                 BerCullingHelper.getWhitelistCacheEvaluations(),
@@ -123,7 +125,7 @@ public final class AtmMemOptCommands {
         )).withStyle(ChatFormatting.GREEN));
 
         sendAndLog(source, logBuf, Component.literal(String.format(
-                "M9c/d (Cull Opt): particleCull=%s (dist=%d, culled=%d [dist=%d, unfocus=%d]), entityCull=%s (dist=%d/%d/%d, culled=%d, classStats=%d, cacheEvals=%d)",
+                "M9c/d (Cull Opt): particleCull=%s (dist=%d, culled=%d [dist=%d, unfocus=%d]), entityCull=%s (dist=%d/%d/%d, culled=%d [shadowPass=%d, blobShadow=%d], classStats=%d, cacheEvals=%d)",
                 AtmMemOptServerCommands.formatModuleState("M9c", AtmMemOptConfig.ENABLE_PARTICLE_DISTANCE_CULLING.get()),
                 ParticleCullingHelper.getCachedMaxDist(),
                 ParticleCullingHelper.getTotalCulled(),
@@ -134,6 +136,8 @@ public final class AtmMemOptCommands {
                 EntityCullingHelper.getCachedItemDist(),
                 EntityCullingHelper.getCachedXpDist(),
                 EntityCullingHelper.getCulledCount(),
+                EntityCullingHelper.getShadowPassCulledCount(),
+                EntityCullingHelper.getBlobShadowsCulledCount(),
                 EntityCullingHelper.getClassStatsSize(),
                 EntityCullingHelper.getWhitelistCacheEvaluations()
         )).withStyle(ChatFormatting.GREEN));

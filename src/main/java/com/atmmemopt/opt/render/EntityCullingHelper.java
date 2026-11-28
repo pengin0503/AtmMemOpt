@@ -20,6 +20,8 @@ import java.util.concurrent.atomic.LongAdder;
  */
 public final class EntityCullingHelper {
     private static final LongAdder CULLED_COUNT = new LongAdder();
+    private static final LongAdder SHADOW_PASS_CULLED_COUNT = new LongAdder();
+    private static final LongAdder BLOB_SHADOWS_CULLED = new LongAdder();
     private static final LongAdder RENDERED_COUNT = new LongAdder();
 
     private static volatile int cachedGeneralDist = 64;
@@ -28,6 +30,11 @@ public final class EntityCullingHelper {
     private static volatile double cachedItemDistSq = 32.0D * 32.0D;
     private static volatile int cachedXpDist = 24;
     private static volatile double cachedXpDistSq = 24.0D * 24.0D;
+    private static volatile int cachedShadowPassDist = 32;
+    private static volatile double cachedShadowPassDistSq = 32.0D * 32.0D;
+    private static volatile int cachedBlobShadowDist = 24;
+    private static volatile double cachedBlobShadowDistSq = 24.0D * 24.0D;
+    private static volatile double cachedSmallBlobShadowDistSq = 12.0D * 12.0D;
     private static volatile List<? extends String> cachedWhitelist = List.of();
     private static volatile boolean configLoaded = false;
 
@@ -37,6 +44,18 @@ public final class EntityCullingHelper {
     private static volatile ClassValue<Boolean> whitelistCache = createWhitelistCache();
 
     private static final ConcurrentHashMap<Class<?>, EntityStats> CLASS_STATS = new ConcurrentHashMap<>();
+
+    /** Fast O(1) JVM-intrinsic stats lookup replacing per-render ConcurrentHashMap.get(Class). */
+    private static volatile ClassValue<EntityStats> statsCache = createStatsCache();
+
+    private static ClassValue<EntityStats> createStatsCache() {
+        return new ClassValue<>() {
+            @Override
+            protected EntityStats computeValue(Class<?> type) {
+                return CLASS_STATS.computeIfAbsent(type, k -> new EntityStats());
+            }
+        };
+    }
 
     private static ClassValue<Boolean> createWhitelistCache() {
         return new ClassValue<>() {
@@ -52,16 +71,27 @@ public final class EntityCullingHelper {
     }
 
     public static void refreshConfig() {
+        if (!AtmMemOptConfig.isSpecLoaded()) {
+            return;
+        }
         try {
             int general = AtmMemOptConfig.ENTITY_CULLING_DISTANCE.get();
             int item = AtmMemOptConfig.ITEM_ENTITY_CULLING_DISTANCE.get();
             int xp = AtmMemOptConfig.XP_ORB_CULLING_DISTANCE.get();
+            int shadowPass = AtmMemOptConfig.ENTITY_SHADOW_PASS_CULLING_DISTANCE.get();
+            int blobShadow = AtmMemOptConfig.ENTITY_BLOB_SHADOW_DISTANCE.get();
             cachedGeneralDist = general;
             cachedGeneralDistSq = (double) general * (double) general;
             cachedItemDist = item;
             cachedItemDistSq = (double) item * (double) item;
             cachedXpDist = xp;
             cachedXpDistSq = (double) xp * (double) xp;
+            cachedShadowPassDist = shadowPass;
+            cachedShadowPassDistSq = shadowPass > 0 ? (double) shadowPass * (double) shadowPass : 0.0D;
+            cachedBlobShadowDist = blobShadow;
+            cachedBlobShadowDistSq = blobShadow > 0 ? (double) blobShadow * (double) blobShadow : 0.0D;
+            double smallBlob = blobShadow * 0.5D;
+            cachedSmallBlobShadowDistSq = blobShadow > 0 ? smallBlob * smallBlob : 0.0D;
             cachedWhitelist = List.copyOf(AtmMemOptConfig.ENTITY_CULLING_WHITELIST.get());
             whitelistCache = createWhitelistCache();
             configLoaded = true;
@@ -102,43 +132,80 @@ public final class EntityCullingHelper {
         ensureConfigLoaded();
 
         Class<?> type = entity.getClass();
+        boolean shadowPass = cachedShadowPassDist > 0 && IrisShadowStateBridge.isShadowPassActive();
+        double maxDistSq;
+        if (entity instanceof ItemEntity) {
+            maxDistSq = shadowPass ? Math.min(cachedItemDistSq, 144.0D) : cachedItemDistSq;
+        } else if (entity instanceof ExperienceOrb) {
+            maxDistSq = shadowPass ? Math.min(cachedXpDistSq, 144.0D) : cachedXpDistSq;
+        } else {
+            maxDistSq = shadowPass ? Math.min(cachedGeneralDistSq, cachedShadowPassDistSq) : cachedGeneralDistSq;
+        }
+
+        // Distance-first fast path: skip whitelist check for the majority of nearby entities.
+        double dx = entity.getX() - camX;
+        double dy = entity.getY() - camY;
+        double dz = entity.getZ() - camZ;
+        if ((dx * dx + dy * dy + dz * dz) <= maxDistSq) {
+            recordRendered(type);
+            return false;
+        }
+
         if (entity.noCulling || isWhitelisted(type)) {
             recordRendered(type);
             return false;
         }
 
-        double maxDistSq;
-        if (entity instanceof ItemEntity) {
-            maxDistSq = cachedItemDistSq;
-        } else if (entity instanceof ExperienceOrb) {
-            maxDistSq = cachedXpDistSq;
-        } else {
-            maxDistSq = cachedGeneralDistSq;
+        CULLED_COUNT.increment();
+        if (shadowPass) {
+            SHADOW_PASS_CULLED_COUNT.increment();
         }
+        statsCache.get(type).culled.increment();
+        return true;
+    }
 
+    /**
+     * Skips vanilla EntityRenderDispatcher#renderShadow (3x3 block shape lookups + quad emission)
+     * for distant entities and tiny drops, saving both Render-thread CPU and GPU bandwidth.
+     */
+    public static boolean shouldCullBlobShadow(Entity entity, double camX, double camY, double camZ) {
+        if (entity == null || cachedBlobShadowDist <= 0) {
+            return false;
+        }
+        ensureConfigLoaded();
+        if (cachedBlobShadowDist <= 0) {
+            return false;
+        }
+        double limitSq = (entity instanceof ItemEntity || entity instanceof ExperienceOrb)
+                ? cachedSmallBlobShadowDistSq
+                : cachedBlobShadowDistSq;
         double dx = entity.getX() - camX;
         double dy = entity.getY() - camY;
         double dz = entity.getZ() - camZ;
-        if ((dx * dx + dy * dy + dz * dz) > maxDistSq) {
-            CULLED_COUNT.increment();
-            getOrCreateStats(type).culled.increment();
+        if ((dx * dx + dy * dy + dz * dz) > limitSq) {
+            BLOB_SHADOWS_CULLED.increment();
             return true;
         }
-        recordRendered(type);
         return false;
+    }
+
+    public static long getShadowPassCulledCount() {
+        return SHADOW_PASS_CULLED_COUNT.sum();
+    }
+
+    public static long getBlobShadowsCulledCount() {
+        return BLOB_SHADOWS_CULLED.sum();
     }
 
     private static void recordRendered(Class<?> type) {
         RENDERED_COUNT.increment();
-        getOrCreateStats(type).rendered.increment();
+        statsCache.get(type).rendered.increment();
     }
 
-    private static EntityStats getOrCreateStats(Class<?> type) {
-        EntityStats stats = CLASS_STATS.get(type);
-        if (stats != null) {
-            return stats;
-        }
-        return CLASS_STATS.computeIfAbsent(type, k -> new EntityStats());
+    /** Drops strong Class keys from diagnostic stats (e.g. on logout/world stop) without resetting totals. */
+    public static void clearClassStats() {
+        CLASS_STATS.clear();
+        statsCache = createStatsCache();
     }
 
     public static int getCachedGeneralDist() {
@@ -162,11 +229,6 @@ public final class EntityCullingHelper {
 
     public static long getRenderedCount() {
         return RENDERED_COUNT.sum();
-    }
-
-    /** Drops strong Class keys from diagnostic stats (e.g. on logout/world stop) without resetting totals. */
-    public static void clearClassStats() {
-        CLASS_STATS.clear();
     }
 
     public static int getClassStatsSize() {

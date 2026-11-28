@@ -49,6 +49,7 @@ public final class AtmMemOptConfig {
     public static final ModConfigSpec.BooleanValue ENABLE_RELOAD_PROFILER;
     public static final ModConfigSpec.BooleanValue ENABLE_BER_DISTANCE_CULLING;
     public static final ModConfigSpec.IntValue BER_CULLING_DISTANCE;
+    public static final ModConfigSpec.IntValue BER_SHADOW_CULLING_DISTANCE;
     public static final ModConfigSpec.ConfigValue<List<? extends String>> BER_CULLING_WHITELIST;
     public static final ModConfigSpec.BooleanValue ENABLE_UNFOCUSED_FPS_LIMIT;
     public static final ModConfigSpec.IntValue UNFOCUSED_FPS_LIMIT;
@@ -59,6 +60,8 @@ public final class AtmMemOptConfig {
     public static final ModConfigSpec.IntValue ENTITY_CULLING_DISTANCE;
     public static final ModConfigSpec.IntValue ITEM_ENTITY_CULLING_DISTANCE;
     public static final ModConfigSpec.IntValue XP_ORB_CULLING_DISTANCE;
+    public static final ModConfigSpec.IntValue ENTITY_SHADOW_PASS_CULLING_DISTANCE;
+    public static final ModConfigSpec.IntValue ENTITY_BLOB_SHADOW_DISTANCE;
     public static final ModConfigSpec.ConfigValue<List<? extends String>> ENTITY_CULLING_WHITELIST;
     public static final ModConfigSpec.BooleanValue ENABLE_DATA_COMPONENT_PATCH_OPT;
     public static final ModConfigSpec.IntValue DATA_COMPONENT_PATCH_MAX_CACHE_ENTRIES;
@@ -210,6 +213,10 @@ public final class AtmMemOptConfig {
                 .comment("Module 9a: Maximum render distance (in blocks) for non-whitelisted BlockEntityRenderers.")
                 .defineInRange("berCullingDistance", 48, 16, 256);
 
+        BER_SHADOW_CULLING_DISTANCE = builder
+                .comment("Module 9a (GPU/Iris): Tighter BER culling distance (in blocks) during Iris shader shadow passes (0 disables tighter shadow-pass culling).")
+                .defineInRange("berShadowCullingDistance", 24, 0, 256);
+
         BER_CULLING_WHITELIST = builder
                 .comment("Module 9a: Class name substrings excluded from BER distance culling (large multiblocks, contraptions, beacons, etc.).")
                 .defineListAllowEmpty(
@@ -266,6 +273,14 @@ public final class AtmMemOptConfig {
         XP_ORB_CULLING_DISTANCE = builder
                 .comment("Module 9d: Maximum render distance (in blocks) for ExperienceOrb instances.")
                 .defineInRange("xpOrbCullingDistance", 24, 8, 128);
+
+        ENTITY_SHADOW_PASS_CULLING_DISTANCE = builder
+                .comment("Module 9d (GPU/Iris): Tighter entity culling distance (in blocks) during Iris shader shadow passes (0 disables tighter shadow-pass culling).")
+                .defineInRange("entityShadowPassCullingDistance", 32, 0, 256);
+
+        ENTITY_BLOB_SHADOW_DISTANCE = builder
+                .comment("Module 9d (CPU/GPU): Skip vanilla entity blob shadow rendering (renderShadow) beyond this distance in blocks (ItemEntity/ExperienceOrb use half; 0 disables).")
+                .defineInRange("entityBlobShadowDistance", 24, 0, 128);
 
         ENTITY_CULLING_WHITELIST = builder
                 .comment("Module 9d: Class name substrings excluded from entity distance culling (bosses, contraptions, vehicles, etc.).")
@@ -424,8 +439,8 @@ public final class AtmMemOptConfig {
                 .define("enableJeiTypedItemStackDedup", true);
 
         JEI_TYPED_ITEM_STACK_MAX_CACHE_ENTRIES = builder
-                .comment("Module 28 (Client, JEI): Maximum combined entries in the JEI TypedItemStack weak intern caches (0 disables caching). Applied on config reload.")
-                .defineInRange("jeiTypedItemStackMaxCacheEntries", 65536, 0, 262144);
+                .comment("Module 28 (Client, JEI): Maximum entries in the JEI patched NormalizedTypedItemStack weak intern cache (plain items have a separate 65536 cap; 0 disables caching). Applied on config reload.")
+                .defineInRange("jeiTypedItemStackMaxCacheEntries", 131072, 0, 524288);
 
         builder.pop();
         SPEC = builder.build();

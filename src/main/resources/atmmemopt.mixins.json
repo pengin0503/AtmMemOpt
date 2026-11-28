@@ -18,7 +18,8 @@
     "font.BitmapProviderMixin",
     "bakery.ModelBakeryMixin",
     "jei.JeiNormalizedTypedItemStackMixin",
-    "jei.JeiTypedItemStackMixin"
+    "jei.JeiTypedItemStackMixin",
+    "jei.JeiFuelRecipeCacheMixin"
   ],
   "compatibilityLevel": "JAVA_21",
   "injectors": {

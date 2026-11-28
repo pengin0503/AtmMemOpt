@@ -35,21 +35,28 @@ public final class JeiTypedItemStackOptHelper {
     private static final LongAdder CAP_REJECTIONS = new LongAdder();
     private static final LongAdder EVICTIONS = new LongAdder();
 
-    private static volatile int cachedMaxEntries = 65536;
+    private static final int PLAIN_CACHE_MAX_ENTRIES = 65536;
+    private static volatile int cachedMaxEntries = 131072;
     private static volatile boolean configLoaded = false;
 
     private JeiTypedItemStackOptHelper() {
     }
 
     public static void refreshConfig() {
+        if (!AtmMemOptConfig.isSpecLoaded()) {
+            return;
+        }
         try {
             cachedMaxEntries = AtmMemOptConfig.JEI_TYPED_ITEM_STACK_MAX_CACHE_ENTRIES.get();
             configLoaded = true;
             drainQueue();
-            int total = PLAIN_CACHE.size() + PATCHED_CACHE.size();
-            if (total > cachedMaxEntries) {
-                EVICTIONS.add(total);
-                clearCache();
+            if (PATCHED_CACHE.size() > cachedMaxEntries) {
+                EVICTIONS.add(PATCHED_CACHE.size());
+                PATCHED_CACHE.clear();
+            }
+            if (PLAIN_CACHE.size() > PLAIN_CACHE_MAX_ENTRIES) {
+                EVICTIONS.add(PLAIN_CACHE.size());
+                PLAIN_CACHE.clear();
             }
         } catch (IllegalStateException ignored) {
         }
@@ -85,7 +92,8 @@ public final class JeiTypedItemStackOptHelper {
             }
         }
 
-        if (PLAIN_CACHE.size() + PATCHED_CACHE.size() >= maxEntries) {
+        int plainCap = Math.min(PLAIN_CACHE_MAX_ENTRIES, maxEntries);
+        if (PLAIN_CACHE.size() >= plainCap) {
             CAP_REJECTIONS.increment();
             return instance;
         }
@@ -102,7 +110,7 @@ public final class JeiTypedItemStackOptHelper {
                     return existingRef;
                 }
             }
-            if (PLAIN_CACHE.size() + PATCHED_CACHE.size() >= maxEntries) {
+            if (PLAIN_CACHE.size() >= plainCap) {
                 CAP_REJECTIONS.increment();
                 resultHolder[0] = instance;
                 return null;
@@ -147,7 +155,7 @@ public final class JeiTypedItemStackOptHelper {
             }
         }
 
-        if (PLAIN_CACHE.size() + PATCHED_CACHE.size() >= maxEntries) {
+        if (PATCHED_CACHE.size() >= maxEntries) {
             CAP_REJECTIONS.increment();
             return instance;
         }
@@ -165,7 +173,7 @@ public final class JeiTypedItemStackOptHelper {
                     return existingRef;
                 }
             }
-            if (PLAIN_CACHE.size() + PATCHED_CACHE.size() >= maxEntries) {
+            if (PATCHED_CACHE.size() >= maxEntries) {
                 CAP_REJECTIONS.increment();
                 resultHolder[0] = instance;
                 return null;

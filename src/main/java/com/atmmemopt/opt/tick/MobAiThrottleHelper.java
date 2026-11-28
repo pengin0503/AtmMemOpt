@@ -95,15 +95,20 @@ public final class MobAiThrottleHelper {
         if (mob == null || !(mob.level() instanceof ServerLevel serverLevel)) {
             return false;
         }
+        // Fast-path: 25% of all ticks ((phase & 3) == 0) are never throttled at any distance.
+        int phase = mob.tickCount + mob.getId();
+        if ((phase & 3) == 0) {
+            return false;
+        }
         ensureConfigLoaded();
 
-        if (mob.getTarget() != null
+        if (mob.hurtTime > 0
+                || mob.getTarget() != null
                 || mob.isPersistenceRequired()
                 || mob.hasCustomName()
                 || mob.isVehicle()
                 || mob.isPassenger()
                 || mob.isLeashed()
-                || mob.hurtTime > 0
                 || mob.getLastHurtByMob() != null
                 || (mob instanceof TamableAnimal tamable && tamable.isTame())
                 || (mob instanceof Raider raider && raider.hasActiveRaid())
@@ -115,6 +120,7 @@ public final class MobAiThrottleHelper {
         double mx = mob.getX();
         double my = mob.getY();
         double mz = mob.getZ();
+        double nearDistSq = cachedNearDistSq;
         double minDistSq = Double.MAX_VALUE;
         for (int i = 0, n = players.size(); i < n; i++) {
             ServerPlayer p = players.get(i);
@@ -125,19 +131,15 @@ public final class MobAiThrottleHelper {
             double dy = p.getY() - my;
             double dz = p.getZ() - mz;
             double dSq = dx * dx + dy * dy + dz * dz;
+            if (dSq <= nearDistSq) {
+                return false;
+            }
             if (dSq < minDistSq) {
                 minDistSq = dSq;
             }
         }
 
-        if (minDistSq <= cachedNearDistSq) {
-            return false;
-        }
-
-        int phase = mob.tickCount + mob.getId();
-        boolean skip = minDistSq > cachedFarDistSq
-                ? (phase & 3) != 0
-                : (phase & 1) != 0;
+        boolean skip = minDistSq > cachedFarDistSq || (phase & 1) != 0;
         if (skip) {
             THROTTLED_TICKS.increment();
             return true;

@@ -190,6 +190,12 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
             return recordAndReturn("M26", AtmMemOptConfig.getEarlyBoolean("enableModelBakeryCleanup", false));
         }
 
+        // Module 8a (Client, JEI): FuelRecipeMaker duplicate-scan memoization
+        if (relative.equals("jei.JeiFuelRecipeCacheMixin")) {
+            return recordAndReturn("M8a", isModPresent("jei")
+                    && AtmMemOptConfig.getEarlyBoolean("enableJeiParallelFilter", true));
+        }
+
         // Module 28 (Client, JEI): NormalizedTypedItem / NormalizedTypedItemStack deduplication
         if (relative.startsWith("jei.")) {
             return recordAndReturn("M28", isModPresent("jei")
