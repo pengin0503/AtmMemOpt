@@ -12,7 +12,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  */
 @Mixin(targets = "dev.latvian.mods.kubejs.recipe.RecipesKubeEvent", remap = false)
 public class KubeJsRecipeLogMixin {
-    @Inject(method = "infoSkip", at = @At("HEAD"), cancellable = true)
+    @Inject(method = "infoSkip", at = @At("HEAD"), cancellable = true, require = 0)
     private void atmmemopt$suppressInfoSkipSpam(String message, CallbackInfo ci) {
         KubeJsSkipLogHelper.recordSuppressed();
         ci.cancel();

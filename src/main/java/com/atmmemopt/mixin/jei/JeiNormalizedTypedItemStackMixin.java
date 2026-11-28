@@ -15,7 +15,13 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  */
 @Mixin(targets = "mezz.jei.common.ingredients.itemStacks.NormalizedTypedItemStack", remap = false)
 public class JeiNormalizedTypedItemStackMixin {
-    @Inject(method = "create", at = @At("RETURN"), cancellable = true)
+    @Inject(
+            method = "create(Lnet/minecraft/core/Holder;Lnet/minecraft/core/component/DataComponentPatch;)Lmezz/jei/common/ingredients/itemStacks/TypedItemStack;",
+            at = @At("RETURN"),
+            cancellable = true,
+            // Third-party internal: degrade to no dedup on JEI signature changes.
+            require = 0
+    )
     private static void atmmemopt$internNormalized(
             Holder<Item> itemHolder,
             DataComponentPatch dataComponentPatch,

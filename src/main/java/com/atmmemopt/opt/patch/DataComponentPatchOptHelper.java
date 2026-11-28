@@ -21,6 +21,7 @@ import net.minecraft.world.item.enchantment.ItemEnchantments;
 import java.lang.ref.Reference;
 import java.lang.ref.ReferenceQueue;
 import java.lang.ref.WeakReference;
+import java.lang.reflect.Field;
 import java.util.Collection;
 import java.util.Map;
 import java.util.Objects;
@@ -96,20 +97,6 @@ public final class DataComponentPatchOptHelper {
             refreshConfig();
         }
         return cachedMaxKeyPayloadBytes;
-    }
-
-    /**
-     * Shallow, allocation-free estimate of the payload strongly held by a prospective key.
-     * Deliberately does not walk nested objects: collections/maps are charged per element,
-     * NBT by its top-level size, and unrecognised values as heavy.
-     */
-    private static int estimatePayloadBytes(Reference2ObjectMap<DataComponentType<?>, Optional<?>> map) {
-        long total = 32L;
-        for (Reference2ObjectMap.Entry<DataComponentType<?>, Optional<?>> entry : Reference2ObjectMaps.fastIterable(map)) {
-            Optional<?> optional = entry.getValue();
-            total += shallowValueBytes(optional == null ? null : optional.orElse(null));
-        }
-        return total > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) total;
     }
 
     private static int shallowValueBytes(Object value) {
@@ -207,6 +194,34 @@ public final class DataComponentPatchOptHelper {
         return MODE_UNSAFE;
     }
 
+    /** Reflection fallback for unit tests, which run without Mixin transformation. */
+    private static final Field PATCH_MAP_FIELD = findPatchMapField();
+
+    private static Field findPatchMapField() {
+        try {
+            Field field = DataComponentPatch.class.getDeclaredField("map");
+            field.setAccessible(true);
+            return field;
+        } catch (ReflectiveOperationException e) {
+            return null;
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Reference2ObjectMap<DataComponentType<?>, Optional<?>> getPatchMap(DataComponentPatch patch) {
+        Object patchObject = patch; // cast via Object: Mixin adds the accessor interface at runtime
+        if (patchObject instanceof DataComponentPatchAccessor accessor) {
+            return accessor.atmmemopt$getMap();
+        }
+        if (PATCH_MAP_FIELD != null) {
+            try {
+                return (Reference2ObjectMap<DataComponentType<?>, Optional<?>>) PATCH_MAP_FIELD.get(patch);
+            } catch (IllegalAccessException ignored) {
+            }
+        }
+        return null;
+    }
+
     private static boolean isHeavyOrUniqueComponent(DataComponentType<?> type) {
         return type == DataComponents.CUSTOM_DATA
                 || type == DataComponents.CONTAINER
@@ -236,8 +251,7 @@ public final class DataComponentPatchOptHelper {
             return patch;
         }
 
-        Reference2ObjectMap<DataComponentType<?>, Optional<?>> map =
-                ((DataComponentPatchAccessor) (Object) patch).atmmemopt$getMap();
+        Reference2ObjectMap<DataComponentType<?>, Optional<?>> map = getPatchMap(patch);
         if (map == null || map.isEmpty()) {
             EMPTY_UNIFIED.increment();
             return DataComponentPatch.EMPTY;
@@ -362,6 +376,9 @@ public final class DataComponentPatchOptHelper {
                         resultHolder[0] = cached;
                         return existingRef;
                     }
+                    // The replaced ref is stale: release the payload bytes it was charged
+                    // for, otherwise getEstimatedKeyBytes() drifts upward on every overwrite.
+                    PAYLOAD_BYTES.add(-existingRef.estimatedBytes);
                 }
                 if (CACHE.size() >= maxEntries) {
                     resultHolder[0] = patch;
@@ -398,7 +415,10 @@ public final class DataComponentPatchOptHelper {
         Reference<? extends DataComponentPatch> ref;
         while ((ref = QUEUE.poll()) != null) {
             KeyedPatchRef keyed = (KeyedPatchRef) ref;
-            if (CACHE.remove(keyed.key, keyed)) {
+            // Remove by value identity: identity-mode key equality goes false once the
+            // referent is collected (WeakReference#get() == null), and bit/type-based keys
+            // could otherwise match a live replacement inserted by compute().
+            if (CACHE.entrySet().removeIf(entry -> entry.getValue() == keyed)) {
                 PAYLOAD_BYTES.add(-keyed.estimatedBytes);
             }
         }

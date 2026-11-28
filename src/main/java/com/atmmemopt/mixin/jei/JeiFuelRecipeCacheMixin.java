@@ -14,7 +14,7 @@ import java.util.List;
  */
 @Mixin(targets = "mezz.jei.library.plugins.vanilla.cooking.fuel.FuelRecipeMaker", remap = false)
 public class JeiFuelRecipeCacheMixin {
-    @Inject(method = "getFuelRecipes", at = @At("HEAD"), cancellable = true)
+    @Inject(method = "getFuelRecipes", at = @At("HEAD"), cancellable = true, require = 0)
     private static void atmmemopt$reuseFuelRecipes(
             Object ingredientManager,
             CallbackInfoReturnable<List<?>> cir
@@ -25,7 +25,7 @@ public class JeiFuelRecipeCacheMixin {
         }
     }
 
-    @Inject(method = "getFuelRecipes", at = @At("RETURN"))
+    @Inject(method = "getFuelRecipes", at = @At("RETURN"), require = 0)
     private static void atmmemopt$cacheFuelRecipes(
             Object ingredientManager,
             CallbackInfoReturnable<List<?>> cir

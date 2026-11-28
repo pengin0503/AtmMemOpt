@@ -48,6 +48,10 @@ public class EntityRenderDispatcherMixin {
             CallbackInfo ci
     ) {
         Minecraft mc = Minecraft.getInstance();
+        // Headless/unit environments and teardown can leave these absent.
+        if (mc == null || mc.gameRenderer == null) {
+            return;
+        }
         Camera cam = mc.gameRenderer.getMainCamera();
         if (cam != null) {
             Vec3 pos = cam.getPosition();

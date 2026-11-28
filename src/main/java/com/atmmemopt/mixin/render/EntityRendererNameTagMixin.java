@@ -17,11 +17,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
  * Module 9d (Render CPU / GPU): Skips distant non-player nameplate rendering (Font.drawInBatch
- * + transparent quad fillrate) beyond 32 blocks (vanilla renders up to 64 blocks).
+ * + transparent quad fillrate) beyond the configured nameplate radius (32 blocks by default,
+ * tightened by entityCullingDistance when smaller; vanilla renders up to 64 blocks).
+ * Gated independently of general entity culling by enableNameplateCulling.
  */
 @Mixin(EntityRenderer.class)
 public class EntityRendererNameTagMixin<T extends Entity> {
-    private static final double ATMMEMOPT$NAME_TAG_MAX_DIST_SQ = 32.0D * 32.0D;
 
     @Shadow
     @Final
@@ -38,7 +39,7 @@ public class EntityRendererNameTagMixin<T extends Entity> {
             CallbackInfo ci
     ) {
         if (!(entity instanceof Player)
-                && this.entityRenderDispatcher.distanceToSqr(entity) > ATMMEMOPT$NAME_TAG_MAX_DIST_SQ) {
+                && this.entityRenderDispatcher.distanceToSqr(entity) > EntityCullingHelper.getNameTagMaxDistSq()) {
             EntityCullingHelper.recordNameTagCulled();
             ci.cancel();
         }
