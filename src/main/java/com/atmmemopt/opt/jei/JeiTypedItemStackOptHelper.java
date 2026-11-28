@@ -1,0 +1,345 @@
+package com.atmmemopt.opt.jei;
+
+import com.atmmemopt.config.AtmMemOptConfig;
+import net.minecraft.core.Holder;
+import net.minecraft.core.component.DataComponentPatch;
+import net.minecraft.world.item.Item;
+
+import java.lang.ref.Reference;
+import java.lang.ref.ReferenceQueue;
+import java.lang.ref.WeakReference;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.LongAdder;
+
+/**
+ * Module 28 (Client, JEI): Deduplicates immutable JEI NormalizedTypedItem and
+ * NormalizedTypedItemStack instances created across hundreds of thousands of recipes.
+ *
+ * Safety guarantees:
+ * - Client-only (JEI does not run on dedicated servers).
+ * - Plain items are keyed by static BuiltInRegistries.ITEM Holder<Item> (identity-unique).
+ * - Patched items are keyed by strict identity (==) on both Holder<Item> and DataComponentPatch,
+ *   using WeakReference<DataComponentPatch> in the key so stale patches are never strongly retained
+ *   and cross-registry-set collisions are impossible.
+ * - Cleared automatically on LoggingOut / TagsUpdatedEvent / purge-caches.
+ */
+public final class JeiTypedItemStackOptHelper {
+    private static final ConcurrentHashMap<Holder<Item>, KeyedPlainRef> PLAIN_CACHE = new ConcurrentHashMap<>(8192);
+    private static final ConcurrentHashMap<PatchKey, KeyedPatchedRef> PATCHED_CACHE = new ConcurrentHashMap<>(8192);
+    private static final ReferenceQueue<Object> QUEUE = new ReferenceQueue<>();
+
+    private static final ThreadLocal<LookupPatchKey> LOOKUP_KEY = ThreadLocal.withInitial(LookupPatchKey::new);
+
+    private static final LongAdder PLAIN_HITS = new LongAdder();
+    private static final LongAdder PATCHED_HITS = new LongAdder();
+    private static final LongAdder CAP_REJECTIONS = new LongAdder();
+    private static final LongAdder EVICTIONS = new LongAdder();
+
+    private static volatile int cachedMaxEntries = 65536;
+    private static volatile boolean configLoaded = false;
+
+    private JeiTypedItemStackOptHelper() {
+    }
+
+    public static void refreshConfig() {
+        try {
+            cachedMaxEntries = AtmMemOptConfig.JEI_TYPED_ITEM_STACK_MAX_CACHE_ENTRIES.get();
+            configLoaded = true;
+            drainQueue();
+            int total = PLAIN_CACHE.size() + PATCHED_CACHE.size();
+            if (total > cachedMaxEntries) {
+                EVICTIONS.add(total);
+                clearCache();
+            }
+        } catch (IllegalStateException ignored) {
+        }
+    }
+
+    private static int getMaxEntries() {
+        if (!configLoaded && AtmMemOptConfig.isSpecLoaded()) {
+            refreshConfig();
+        }
+        return cachedMaxEntries;
+    }
+
+    public static <T> T internPlain(Holder<Item> itemHolder, T instance) {
+        if (itemHolder == null || instance == null) {
+            return instance;
+        }
+        int maxEntries = getMaxEntries();
+        if (maxEntries <= 0) {
+            return instance;
+        }
+        drainQueue();
+
+        KeyedPlainRef fastRef = PLAIN_CACHE.get(itemHolder);
+        if (fastRef != null) {
+            Object cached = fastRef.get();
+            if (cached != null) {
+                if (cached != instance) {
+                    PLAIN_HITS.increment();
+                }
+                @SuppressWarnings("unchecked")
+                T typed = (T) cached;
+                return typed;
+            }
+        }
+
+        if (PLAIN_CACHE.size() + PATCHED_CACHE.size() >= maxEntries) {
+            CAP_REJECTIONS.increment();
+            return instance;
+        }
+
+        final Object[] resultHolder = new Object[1];
+        PLAIN_CACHE.compute(itemHolder, (k, existingRef) -> {
+            if (existingRef != null) {
+                Object cached = existingRef.get();
+                if (cached != null) {
+                    if (cached != instance) {
+                        PLAIN_HITS.increment();
+                    }
+                    resultHolder[0] = cached;
+                    return existingRef;
+                }
+            }
+            if (PLAIN_CACHE.size() + PATCHED_CACHE.size() >= maxEntries) {
+                CAP_REJECTIONS.increment();
+                resultHolder[0] = instance;
+                return null;
+            }
+            resultHolder[0] = instance;
+            return new KeyedPlainRef(k, instance, QUEUE);
+        });
+        @SuppressWarnings("unchecked")
+        T typed = (T) resultHolder[0];
+        return typed;
+    }
+
+    public static <T> T intern(Holder<Item> itemHolder, DataComponentPatch patch, T instance) {
+        if (itemHolder == null || instance == null) {
+            return instance;
+        }
+        if (patch == null || patch.isEmpty()) {
+            return internPlain(itemHolder, instance);
+        }
+        int maxEntries = getMaxEntries();
+        if (maxEntries <= 0) {
+            return instance;
+        }
+        drainQueue();
+
+        LookupPatchKey lookup = LOOKUP_KEY.get().set(itemHolder, patch);
+        KeyedPatchedRef fastRef;
+        try {
+            fastRef = PATCHED_CACHE.get(lookup);
+        } finally {
+            lookup.clear();
+        }
+        if (fastRef != null) {
+            Object cached = fastRef.get();
+            if (cached != null) {
+                if (cached != instance) {
+                    PATCHED_HITS.increment();
+                }
+                @SuppressWarnings("unchecked")
+                T typed = (T) cached;
+                return typed;
+            }
+        }
+
+        if (PLAIN_CACHE.size() + PATCHED_CACHE.size() >= maxEntries) {
+            CAP_REJECTIONS.increment();
+            return instance;
+        }
+
+        KeyedPatchedRef candidateRef = new KeyedPatchedRef(itemHolder, patch, instance, QUEUE);
+        final Object[] resultHolder = new Object[1];
+        PATCHED_CACHE.compute(candidateRef, (k, existingRef) -> {
+            if (existingRef != null) {
+                Object cached = existingRef.get();
+                if (cached != null) {
+                    if (cached != instance) {
+                        PATCHED_HITS.increment();
+                    }
+                    resultHolder[0] = cached;
+                    return existingRef;
+                }
+            }
+            if (PLAIN_CACHE.size() + PATCHED_CACHE.size() >= maxEntries) {
+                CAP_REJECTIONS.increment();
+                resultHolder[0] = instance;
+                return null;
+            }
+            resultHolder[0] = instance;
+            return candidateRef;
+        });
+        @SuppressWarnings("unchecked")
+        T typed = (T) resultHolder[0];
+        return typed;
+    }
+
+    public static int clearCache() {
+        int removed = PLAIN_CACHE.size() + PATCHED_CACHE.size();
+        PLAIN_CACHE.clear();
+        PATCHED_CACHE.clear();
+        while (QUEUE.poll() != null) {
+            // drain
+        }
+        return removed;
+    }
+
+    private static void drainQueue() {
+        Reference<?> ref;
+        while ((ref = QUEUE.poll()) != null) {
+            if (ref instanceof KeyedPlainRef plainRef) {
+                PLAIN_CACHE.remove(plainRef.key, plainRef);
+            } else if (ref instanceof KeyedPatchedRef patchedRef) {
+                PATCHED_CACHE.remove(patchedRef, patchedRef);
+            }
+        }
+    }
+
+    public static long getPlainHits() {
+        return PLAIN_HITS.sum();
+    }
+
+    public static long getPatchedHits() {
+        return PATCHED_HITS.sum();
+    }
+
+    public static long getCapRejections() {
+        return CAP_REJECTIONS.sum();
+    }
+
+    public static long getEvictions() {
+        return EVICTIONS.sum();
+    }
+
+    public static int getPlainCacheSize() {
+        drainQueue();
+        return PLAIN_CACHE.size();
+    }
+
+    public static int getPatchedCacheSize() {
+        drainQueue();
+        return PATCHED_CACHE.size();
+    }
+
+    public static int getCachedMaxEntries() {
+        return getMaxEntries();
+    }
+
+    private static final class KeyedPlainRef extends WeakReference<Object> {
+        final Holder<Item> key;
+
+        KeyedPlainRef(Holder<Item> key, Object referent, ReferenceQueue<Object> queue) {
+            super(referent, queue);
+            this.key = key;
+        }
+    }
+
+    private interface PatchKey {
+        Holder<Item> itemHolder();
+        DataComponentPatch patch();
+        int hash();
+    }
+
+    private static int mixHash(Holder<Item> itemHolder, DataComponentPatch patch) {
+        return System.identityHashCode(itemHolder) * 31 + System.identityHashCode(patch);
+    }
+
+    private static boolean patchKeysEqual(PatchKey self, Object obj) {
+        if (self == obj) return true;
+        if (!(obj instanceof PatchKey other)) return false;
+        if (self.hash() != other.hash() || self.itemHolder() != other.itemHolder()) {
+            return false;
+        }
+        DataComponentPatch p1 = self.patch();
+        return p1 != null && p1 == other.patch();
+    }
+
+    private static final class KeyedPatchedRef extends WeakReference<Object> implements PatchKey {
+        final Holder<Item> itemHolder;
+        final WeakReference<DataComponentPatch> patchRef;
+        final int hash;
+
+        KeyedPatchedRef(
+                Holder<Item> itemHolder, DataComponentPatch patch,
+                Object referent, ReferenceQueue<Object> queue
+        ) {
+            super(referent, queue);
+            this.itemHolder = itemHolder;
+            this.patchRef = new WeakReference<>(patch);
+            this.hash = mixHash(itemHolder, patch);
+        }
+
+        @Override
+        public Holder<Item> itemHolder() {
+            return itemHolder;
+        }
+
+        @Override
+        public DataComponentPatch patch() {
+            return patchRef.get();
+        }
+
+        @Override
+        public int hash() {
+            return hash;
+        }
+
+        @Override
+        public int hashCode() {
+            return hash;
+        }
+
+        @Override
+        public boolean equals(Object obj) {
+            return patchKeysEqual(this, obj);
+        }
+    }
+
+    private static final class LookupPatchKey implements PatchKey {
+        private Holder<Item> itemHolder;
+        private DataComponentPatch patch;
+        private int hash;
+
+        LookupPatchKey set(Holder<Item> itemHolder, DataComponentPatch patch) {
+            this.itemHolder = itemHolder;
+            this.patch = patch;
+            this.hash = mixHash(itemHolder, patch);
+            return this;
+        }
+
+        void clear() {
+            this.itemHolder = null;
+            this.patch = null;
+            this.hash = 0;
+        }
+
+        @Override
+        public Holder<Item> itemHolder() {
+            return itemHolder;
+        }
+
+        @Override
+        public DataComponentPatch patch() {
+            return patch;
+        }
+
+        @Override
+        public int hash() {
+            return hash;
+        }
+
+        @Override
+        public int hashCode() {
+            return hash;
+        }
+
+        @Override
+        public boolean equals(Object obj) {
+            return patchKeysEqual(this, obj);
+        }
+    }
+}

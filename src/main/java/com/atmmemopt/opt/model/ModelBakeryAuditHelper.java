@@ -49,7 +49,7 @@ public final class ModelBakeryAuditHelper {
     }
 
     private static boolean isAuditEnabled() {
-        if (!configLoaded) {
+        if (!configLoaded && AtmMemOptConfig.isSpecLoaded()) {
             refreshConfig();
         }
         return auditEnabled;

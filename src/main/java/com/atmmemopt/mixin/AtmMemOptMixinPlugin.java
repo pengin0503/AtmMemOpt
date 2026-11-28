@@ -150,6 +150,11 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
             return recordAndReturn("M14", AtmMemOptConfig.getEarlyBoolean("enableSpriteMipmapRelease", true));
         }
 
+        // Module 27: ModelPart.Vertex Vector3f deduplication (must precede general model.* branch)
+        if (relative.equals("model.ModelPartVertexMixin")) {
+            return recordAndReturn("M27", AtmMemOptConfig.getEarlyBoolean("enableModelVertexDedup", true));
+        }
+
         // Module 15: BakedQuad vertex int[] deduplication
         if (relative.startsWith("model.")) {
             return recordAndReturn("M15", AtmMemOptConfig.getEarlyBoolean("enableBakedQuadVertexDedup", true));
@@ -183,6 +188,12 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
         // Module 26: ModelBakery staging audit (audit only, default OFF)
         if (relative.startsWith("bakery.")) {
             return recordAndReturn("M26", AtmMemOptConfig.getEarlyBoolean("enableModelBakeryCleanup", false));
+        }
+
+        // Module 28 (Client, JEI): NormalizedTypedItem / NormalizedTypedItemStack deduplication
+        if (relative.startsWith("jei.")) {
+            return recordAndReturn("M28", isModPresent("jei")
+                    && AtmMemOptConfig.getEarlyBoolean("enableJeiTypedItemStackDedup", true));
         }
 
         // Fail closed: a mixin added later but not wired into a branch above must not be

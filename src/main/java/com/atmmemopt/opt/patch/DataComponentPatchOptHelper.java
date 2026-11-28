@@ -66,6 +66,9 @@ public final class DataComponentPatchOptHelper {
     }
 
     public static void refreshConfig() {
+        if (!AtmMemOptConfig.isSpecLoaded()) {
+            return;
+        }
         try {
             cachedMaxEntries = AtmMemOptConfig.DATA_COMPONENT_PATCH_MAX_CACHE_ENTRIES.get();
             cachedMaxKeyPayloadBytes = AtmMemOptConfig.DATA_COMPONENT_PATCH_MAX_KEY_PAYLOAD_BYTES.get();
@@ -80,14 +83,14 @@ public final class DataComponentPatchOptHelper {
     }
 
     private static int getMaxEntries() {
-        if (!configLoaded) {
+        if (!configLoaded && AtmMemOptConfig.isSpecLoaded()) {
             refreshConfig();
         }
         return cachedMaxEntries;
     }
 
     private static int getMaxKeyPayloadBytes() {
-        if (!configLoaded) {
+        if (!configLoaded && AtmMemOptConfig.isSpecLoaded()) {
             refreshConfig();
         }
         return cachedMaxKeyPayloadBytes;
@@ -111,6 +114,24 @@ public final class DataComponentPatchOptHelper {
         if (value == null) {
             return 0;
         }
+        if (value instanceof Number
+                || value instanceof Boolean
+                || value instanceof Character
+                || value instanceof Enum<?>
+                || value instanceof UUID
+                || value instanceof Unit
+                || value instanceof CustomModelData
+                || value instanceof Unbreakable
+                || value instanceof DyedItemColor) {
+            return 32;
+        }
+        if (value instanceof ResourceLocation rl) {
+            return (int) Math.min(Integer.MAX_VALUE, 64L + 2L * (rl.getNamespace().length() + rl.getPath().length()));
+        }
+        if (value instanceof ItemEnchantments || value instanceof Holder<?>) {
+            // Identity-mode entries store only a WeakReference in the key (no strong payload retention).
+            return 32;
+        }
         if (value instanceof CharSequence chars) {
             return (int) Math.min(Integer.MAX_VALUE, 32L + 2L * chars.length());
         }
@@ -129,9 +150,6 @@ public final class DataComponentPatchOptHelper {
         }
         if (value instanceof Collection<?> collection) {
             return (int) Math.min(Integer.MAX_VALUE, 32L + 64L * collection.size());
-        }
-        if (value instanceof Number || value instanceof Boolean || value instanceof Character || value instanceof Enum<?>) {
-            return 32;
         }
         return UNKNOWN_HEAVY_BYTES;
     }
@@ -228,46 +246,67 @@ public final class DataComponentPatchOptHelper {
             return patch;
         }
 
+        final int maxPayloadBytes = getMaxKeyPayloadBytes();
         final int estimatedBytes;
-        try {
-            estimatedBytes = estimatePayloadBytes(map);
-        } catch (Throwable ignored) {
-            // Defensive: a modded component value may throw while being inspected.
-            SKIPPED_HEAVY_KEYS.increment();
-            return patch;
-        }
-        if (estimatedBytes > getMaxKeyPayloadBytes()) {
-            SKIPPED_HEAVY_KEYS.increment();
-            return patch;
-        }
-
-        Object key;
+        final Object key;
         try {
             if (size == 1) {
                 Reference2ObjectMap.Entry<DataComponentType<?>, Optional<?>> only =
                         Reference2ObjectMaps.fastIterable(map).iterator().next();
-                if (isHeavyOrUniqueComponent(only.getKey())) {
+                DataComponentType<?> type = only.getKey();
+                if (isHeavyOrUniqueComponent(type)) {
                     return patch;
                 }
-                int mode = classifyValue(only.getValue());
+                Optional<?> opt = only.getValue();
+                int mode = classifyValue(opt);
                 if (mode == MODE_UNSAFE) {
                     return patch;
                 }
-                Object raw = only.getValue() != null ? only.getValue().orElse(null) : null;
-                key = new SinglePatchKey(only.getKey(), raw, mode == MODE_IDENTITY);
-            } else {
-                for (Reference2ObjectMap.Entry<DataComponentType<?>, Optional<?>> entry : Reference2ObjectMaps.fastIterable(map)) {
-                    if (isHeavyOrUniqueComponent(entry.getKey())) {
-                        return patch;
-                    }
-                    if (classifyValue(entry.getValue()) == MODE_UNSAFE) {
-                        return patch;
-                    }
+                Object raw = opt != null ? opt.orElse(null) : null;
+                long est = 32L + shallowValueBytes(raw);
+                if (est > maxPayloadBytes) {
+                    SKIPPED_HEAVY_KEYS.increment();
+                    return patch;
                 }
-                key = MultiPatchKey.from(map, size);
+                estimatedBytes = est > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) est;
+                key = new SinglePatchKey(type, raw, mode == MODE_IDENTITY);
+            } else {
+                // Single pass over map: validate safety, estimate bytes, and build MultiPatchKey.
+                DataComponentType<?>[] types = new DataComponentType<?>[size];
+                Object[] values = new Object[size];
+                boolean[] identities = new boolean[size];
+                int idx = 0;
+                int orderIndependentHash = size;
+                long est = 32L;
+                for (Reference2ObjectMap.Entry<DataComponentType<?>, Optional<?>> entry : Reference2ObjectMaps.fastIterable(map)) {
+                    DataComponentType<?> t = entry.getKey();
+                    if (isHeavyOrUniqueComponent(t)) {
+                        return patch;
+                    }
+                    Optional<?> opt = entry.getValue();
+                    int mode = classifyValue(opt);
+                    if (mode == MODE_UNSAFE) {
+                        return patch;
+                    }
+                    Object raw = opt != null ? opt.orElse(null) : null;
+                    est += shallowValueBytes(raw);
+                    if (est > maxPayloadBytes) {
+                        SKIPPED_HEAVY_KEYS.increment();
+                        return patch;
+                    }
+                    boolean idMode = mode == MODE_IDENTITY;
+                    types[idx] = t;
+                    values[idx] = idMode ? new WeakReference<>(raw) : raw;
+                    identities[idx] = idMode;
+                    idx++;
+                    int valHash = idMode ? System.identityHashCode(raw) : Objects.hashCode(raw);
+                    orderIndependentHash += System.identityHashCode(t) * 31 + valHash;
+                }
+                estimatedBytes = est > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) est;
+                key = new MultiPatchKey(types, values, identities, orderIndependentHash);
             }
         } catch (Throwable ignored) {
-            // Defensive fallback if a modded component value throws in hashCode()
+            // Defensive fallback if a modded component value throws in hashCode()/inspection
             return patch;
         }
 
@@ -393,18 +432,19 @@ public final class DataComponentPatchOptHelper {
 
     /**
      * Zero-array fast-path key for 1-entry patches (e.g. damage, enchantments, removals).
-     * Identity-mode entries (Holder, ItemEnchantments) compare strictly by == so Client and
-     * Server dynamic-registry Holder.Reference instances never collide.
+     * Identity-mode entries (Holder, ItemEnchantments) are stored as WeakReference and compared
+     * strictly by == so Client and Server dynamic-registry Holder.Reference instances never collide
+     * and stale Holders are never strongly retained by keys.
      */
     private static final class SinglePatchKey {
         final DataComponentType<?> type;
-        final Object value;
+        final Object value; // WeakReference<Object> when identity == true
         final boolean identity;
         final int hash;
 
         SinglePatchKey(DataComponentType<?> type, Object value, boolean identity) {
             this.type = type;
-            this.value = value;
+            this.value = identity ? new WeakReference<>(value) : value;
             this.identity = identity;
             int valHash = identity ? System.identityHashCode(value) : Objects.hashCode(value);
             this.hash = System.identityHashCode(type) * 31 + valHash;
@@ -422,7 +462,11 @@ public final class DataComponentPatchOptHelper {
             if (this.hash != other.hash || this.type != other.type || this.identity != other.identity) {
                 return false;
             }
-            return this.identity ? (this.value == other.value) : Objects.equals(this.value, other.value);
+            if (this.identity) {
+                Object a = ((WeakReference<?>) this.value).get();
+                return a != null && a == ((WeakReference<?>) other.value).get();
+            }
+            return Objects.equals(this.value, other.value);
         }
     }
 
@@ -431,36 +475,15 @@ public final class DataComponentPatchOptHelper {
      */
     private static final class MultiPatchKey {
         final DataComponentType<?>[] types;
-        final Object[] values;
+        final Object[] values; // WeakReference<Object> at index i when identities[i] == true
         final boolean[] identities;
         final int hash;
 
-        private MultiPatchKey(DataComponentType<?>[] types, Object[] values, boolean[] identities, int hash) {
+        MultiPatchKey(DataComponentType<?>[] types, Object[] values, boolean[] identities, int hash) {
             this.types = types;
             this.values = values;
             this.identities = identities;
             this.hash = hash;
-        }
-
-        static MultiPatchKey from(Reference2ObjectMap<DataComponentType<?>, Optional<?>> map, int size) {
-            DataComponentType<?>[] types = new DataComponentType<?>[size];
-            Object[] values = new Object[size];
-            boolean[] identities = new boolean[size];
-            int idx = 0;
-            int orderIndependentHash = size;
-            for (Reference2ObjectMap.Entry<DataComponentType<?>, Optional<?>> entry : Reference2ObjectMaps.fastIterable(map)) {
-                DataComponentType<?> t = entry.getKey();
-                Optional<?> opt = entry.getValue();
-                boolean idMode = classifyValue(opt) == MODE_IDENTITY;
-                Object raw = opt != null ? opt.orElse(null) : null;
-                types[idx] = t;
-                values[idx] = raw;
-                identities[idx] = idMode;
-                idx++;
-                int valHash = idMode ? System.identityHashCode(raw) : Objects.hashCode(raw);
-                orderIndependentHash += System.identityHashCode(t) * 31 + valHash;
-            }
-            return new MultiPatchKey(types, values, identities, orderIndependentHash);
         }
 
         @Override
@@ -484,9 +507,12 @@ public final class DataComponentPatchOptHelper {
                 for (int j = 0; j < len; j++) {
                     if (other.types[j] == targetType) {
                         if (targetId == other.identities[j]) {
-                            matched = targetId
-                                    ? (targetVal == other.values[j])
-                                    : Objects.equals(targetVal, other.values[j]);
+                            if (targetId) {
+                                Object a = ((WeakReference<?>) targetVal).get();
+                                matched = a != null && a == ((WeakReference<?>) other.values[j]).get();
+                            } else {
+                                matched = Objects.equals(targetVal, other.values[j]);
+                            }
                         }
                         break;
                     }

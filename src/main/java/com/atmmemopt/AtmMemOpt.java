@@ -10,6 +10,8 @@ import com.atmmemopt.opt.font.FontNativeImageHelper;
 import com.atmmemopt.opt.irons.SpellContainerOptHelper;
 import com.atmmemopt.opt.model.BakedQuadOptHelper;
 import com.atmmemopt.opt.model.ModelBakeryAuditHelper;
+import com.atmmemopt.opt.model.ModelVertexOptHelper;
+import com.atmmemopt.opt.jei.JeiTypedItemStackOptHelper;
 import com.atmmemopt.opt.patch.DataComponentPatchOptHelper;
 import com.atmmemopt.opt.render.BerCullingHelper;
 import com.atmmemopt.opt.render.EntityCullingHelper;
@@ -64,6 +66,9 @@ public class AtmMemOpt {
             ItemEnchantmentsOptHelper.clearCache();
             DataComponentPatchOptHelper.clearCache();
             TagEntryOptHelper.clearCache();
+            if (FMLEnvironment.dist == Dist.CLIENT) {
+                JeiTypedItemStackOptHelper.clearCache();
+            }
         });
 
         if (FMLEnvironment.dist == Dist.CLIENT) {
@@ -126,12 +131,15 @@ public class AtmMemOpt {
             NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut event) -> {
                 clearWorldScopedCaches();
                 BakedQuadOptHelper.clearCache();
+                ModelVertexOptHelper.clearCache();
+                JeiTypedItemStackOptHelper.clearCache();
                 FontNativeImageHelper.reset();
                 ModelBakeryAuditHelper.reset();
             });
             modEventBus.addListener((RegisterClientReloadListenersEvent event) ->
                     event.registerReloadListener((ResourceManagerReloadListener) resourceManager -> {
                         int cleared = BakedQuadOptHelper.clearCache();
+                        ModelVertexOptHelper.clearCache();
                         StyleOptHelper.clearCache();
                         if (cleared > 0) {
                             LOGGER.debug("[AtmMemOpt] Cleared {} BakedQuad cache entries on resource reload.", cleared);
@@ -149,6 +157,8 @@ public class AtmMemOpt {
             ParticleCullingHelper.refreshConfig();
             EntityCullingHelper.refreshConfig();
             BakedQuadOptHelper.refreshConfig();
+            ModelVertexOptHelper.refreshConfig();
+            JeiTypedItemStackOptHelper.refreshConfig();
             FontNativeImageHelper.refreshConfig();
             ModelBakeryAuditHelper.refreshConfig();
         }

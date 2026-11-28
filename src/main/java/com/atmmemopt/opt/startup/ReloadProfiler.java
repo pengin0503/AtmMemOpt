@@ -48,7 +48,7 @@ public final class ReloadProfiler {
     }
 
     private static boolean isAuditEnabled() {
-        if (!configLoaded) {
+        if (!configLoaded && AtmMemOptConfig.isSpecLoaded()) {
             refreshConfig();
         }
         return auditEnabled;

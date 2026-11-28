@@ -38,7 +38,7 @@ public final class FontNativeImageHelper {
     }
 
     private static boolean isReleaseRequested() {
-        if (!configLoaded) {
+        if (!configLoaded && AtmMemOptConfig.isSpecLoaded()) {
             refreshConfig();
         }
         return releaseRequested;

@@ -50,6 +50,8 @@ public final class VoxelShapeOptHelper {
     private static final ConcurrentHashMap<Integer, KeyedDiscreteRef> DISCRETE_PROBE_CACHE = new ConcurrentHashMap<>();
     private static final ReferenceQueue<BitSetDiscreteVoxelShape> DISCRETE_QUEUE = new ReferenceQueue<>();
     private static final ConcurrentHashMap<ShapeKey, KeyedShapeRef> SHAPE_CACHE = new ConcurrentHashMap<>();
+    // Allocation-free probe for ArrayVoxelShape: avoids storage.toLongArray() + ShapeKey on hot hits and cap-rejects.
+    private static final ConcurrentHashMap<Integer, KeyedShapeRef> SHAPE_PROBE_CACHE = new ConcurrentHashMap<>();
     private static final ReferenceQueue<ArrayVoxelShape> SHAPE_QUEUE = new ReferenceQueue<>();
     private static final ConcurrentHashMap<CubeKey, KeyedCubeRef> CUBE_CACHE = new ConcurrentHashMap<>();
     private static final ReferenceQueue<VoxelShape> CUBE_QUEUE = new ReferenceQueue<>();
@@ -68,8 +70,8 @@ public final class VoxelShapeOptHelper {
     private static final LongAdder CUBE_SKIPPED = new LongAdder();
     private static final LongAdder EVICTIONS = new LongAdder();
 
-    private static volatile int cachedMaxShapeEntries = 32768;
-    private static volatile int cachedMaxDoubleListEntries = 16384;
+    private static volatile int cachedMaxShapeEntries = 65536;
+    private static volatile int cachedMaxDoubleListEntries = 32768;
     private static volatile int cachedCoordListMaxLength = 4096;
     private static volatile int cachedMaxDiscreteEntries = 16384;
     private static volatile boolean cubeInternEnabled = true;
@@ -103,6 +105,7 @@ public final class VoxelShapeOptHelper {
         if (SHAPE_CACHE.size() > cachedMaxShapeEntries) {
             EVICTIONS.add(SHAPE_CACHE.size());
             SHAPE_CACHE.clear();
+            SHAPE_PROBE_CACHE.clear();
         }
         if (CUBE_CACHE.size() > cachedMaxShapeEntries) {
             EVICTIONS.add(CUBE_CACHE.size());
@@ -116,21 +119,21 @@ public final class VoxelShapeOptHelper {
     }
 
     private static int getMaxDoubleListEntries() {
-        if (!configLoaded) {
+        if (!configLoaded && AtmMemOptConfig.isSpecLoaded()) {
             refreshConfig();
         }
         return cachedMaxDoubleListEntries;
     }
 
     private static int getMaxDiscreteEntries() {
-        if (!configLoaded) {
+        if (!configLoaded && AtmMemOptConfig.isSpecLoaded()) {
             refreshConfig();
         }
         return cachedMaxDiscreteEntries;
     }
 
     private static boolean isCubeInternEnabled() {
-        if (!configLoaded) {
+        if (!configLoaded && AtmMemOptConfig.isSpecLoaded()) {
             refreshConfig();
         }
         return cubeInternEnabled;
@@ -237,13 +240,37 @@ public final class VoxelShapeOptHelper {
         ArrayVoxelShapeAccessor avsAcc = (ArrayVoxelShapeAccessor) avs;
         BitSetDiscreteVoxelShapeAccessor bsdAcc = (BitSetDiscreteVoxelShapeAccessor) (Object) bsd;
 
+        DoubleList xs = avsAcc.atmmemopt$getXs();
+        DoubleList ys = avsAcc.atmmemopt$getYs();
+        DoubleList zs = avsAcc.atmmemopt$getZs();
         BitSet storage = bsdAcc.atmmemopt$getStorage();
+        int probe = shapeProbe(xs, ys, zs, bsd, bsdAcc, storage);
+
+        // Allocation-free probe BEFORE cap check: hot shapes hit without allocating
+        // storage.toLongArray() or ShapeKey, even when SHAPE_CACHE is at cap.
+        KeyedShapeRef probeRef = SHAPE_PROBE_CACHE.get(probe);
+        if (probeRef != null) {
+            ArrayVoxelShape cached = probeRef.get();
+            if (cached != null && probeArrayShapeMatches(cached, xs, ys, zs, bsd, bsdAcc, storage)) {
+                if (cached != avs) {
+                    SHAPE_HITS.increment();
+                }
+                return cached;
+            }
+        }
+
+        // Enforce cache cap before allocating storage.toLongArray() / ShapeKey on misses.
+        if (SHAPE_CACHE.size() >= maxEntries) {
+            SHAPE_CAP_REJECTIONS.increment();
+            return avs;
+        }
+
         long[] words = storage != null ? storage.toLongArray() : new long[0];
 
         ShapeKey key = new ShapeKey(
-                avsAcc.atmmemopt$getXs(),
-                avsAcc.atmmemopt$getYs(),
-                avsAcc.atmmemopt$getZs(),
+                xs,
+                ys,
+                zs,
                 dvs.getXSize(),
                 dvs.getYSize(),
                 dvs.getZSize(),
@@ -271,14 +298,8 @@ public final class VoxelShapeOptHelper {
             SHAPE_STALE_REFS.increment();
         }
 
-        // Enforce cache cap so one-off rare shapes do not bloat CHM nodes & keys
-        if (SHAPE_CACHE.size() >= maxEntries) {
-            SHAPE_CAP_REJECTIONS.increment();
-            return avs;
-        }
-
         final ArrayVoxelShape[] resultHolder = new ArrayVoxelShape[1];
-        SHAPE_CACHE.compute(key, (k, existingRef) -> {
+        KeyedShapeRef stored = SHAPE_CACHE.compute(key, (k, existingRef) -> {
             if (existingRef != null) {
                 ArrayVoxelShape cached = existingRef.get();
                 if (cached != null) {
@@ -298,9 +319,42 @@ public final class VoxelShapeOptHelper {
                 return null;
             }
             resultHolder[0] = avs;
-            return new KeyedShapeRef(k, avs, SHAPE_QUEUE);
+            return new KeyedShapeRef(k, avs, SHAPE_QUEUE, probe);
         });
+        if (stored != null && stored.get() == avs) {
+            KeyedShapeRef current = SHAPE_PROBE_CACHE.get(probe);
+            if (current == null || current.get() == null) {
+                SHAPE_PROBE_CACHE.put(probe, stored);
+            }
+        }
         return resultHolder[0];
+    }
+
+    private static int shapeProbe(
+            DoubleList xs, DoubleList ys, DoubleList zs,
+            BitSetDiscreteVoxelShape bsd, BitSetDiscreteVoxelShapeAccessor bsdAcc, BitSet storage
+    ) {
+        int h = xs.hashCode();
+        h = 31 * h + ys.hashCode();
+        h = 31 * h + zs.hashCode();
+        return 31 * h + discreteProbe(bsd, bsdAcc, storage);
+    }
+
+    private static boolean probeArrayShapeMatches(
+            ArrayVoxelShape cached,
+            DoubleList xs, DoubleList ys, DoubleList zs,
+            BitSetDiscreteVoxelShape bsd, BitSetDiscreteVoxelShapeAccessor bsdAcc, BitSet storage
+    ) {
+        ArrayVoxelShapeAccessor cachedAcc = (ArrayVoxelShapeAccessor) cached;
+        DoubleList cxs = cachedAcc.atmmemopt$getXs();
+        if (cxs != xs && !cxs.equals(xs)) return false;
+        DoubleList cys = cachedAcc.atmmemopt$getYs();
+        if (cys != ys && !cys.equals(ys)) return false;
+        DoubleList czs = cachedAcc.atmmemopt$getZs();
+        if (czs != zs && !czs.equals(zs)) return false;
+        DiscreteVoxelShape cachedDvs = ((VoxelShapeAccessor) cached).atmmemopt$getShape();
+        return cachedDvs instanceof BitSetDiscreteVoxelShape cachedBsd
+                && probeShapeMatches(cachedBsd, bsd, bsdAcc, storage);
     }
 
     /**
@@ -365,7 +419,7 @@ public final class VoxelShapeOptHelper {
     }
 
     private static int getMaxShapeCacheEntries() {
-        if (!configLoaded) {
+        if (!configLoaded && AtmMemOptConfig.isSpecLoaded()) {
             refreshConfig();
         }
         return cachedMaxShapeEntries;
@@ -506,6 +560,7 @@ public final class VoxelShapeOptHelper {
     public static int clearWeakCaches() {
         int removed = SHAPE_CACHE.size() + DISCRETE_CACHE.size() + DOUBLE_LIST_CACHE.size() + CUBE_CACHE.size();
         SHAPE_CACHE.clear();
+        SHAPE_PROBE_CACHE.clear();
         DISCRETE_CACHE.clear();
         DISCRETE_PROBE_CACHE.clear();
         DOUBLE_LIST_CACHE.clear();
@@ -546,6 +601,7 @@ public final class VoxelShapeOptHelper {
             if (SHAPE_CACHE.remove(keyed.key, keyed)) {
                 SHAPE_DRAINED.increment();
             }
+            SHAPE_PROBE_CACHE.remove(keyed.probe, keyed);
         }
     }
 
@@ -629,7 +685,7 @@ public final class VoxelShapeOptHelper {
     }
 
     public static int getCachedCoordListMaxLength() {
-        if (!configLoaded) {
+        if (!configLoaded && AtmMemOptConfig.isSpecLoaded()) {
             refreshConfig();
         }
         return cachedCoordListMaxLength;
@@ -764,10 +820,12 @@ public final class VoxelShapeOptHelper {
 
     private static final class KeyedShapeRef extends WeakReference<ArrayVoxelShape> {
         final ShapeKey key;
+        final int probe;
 
-        KeyedShapeRef(ShapeKey key, ArrayVoxelShape referent, ReferenceQueue<ArrayVoxelShape> queue) {
+        KeyedShapeRef(ShapeKey key, ArrayVoxelShape referent, ReferenceQueue<ArrayVoxelShape> queue, int probe) {
             super(referent, queue);
             this.key = key;
+            this.probe = probe;
         }
     }
 

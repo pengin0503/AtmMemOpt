@@ -70,7 +70,7 @@ public final class EntityCullingHelper {
     }
 
     private static void ensureConfigLoaded() {
-        if (!configLoaded) {
+        if (!configLoaded && AtmMemOptConfig.isSpecLoaded()) {
             refreshConfig();
         }
     }

@@ -83,21 +83,21 @@ public final class SpellContainerOptHelper {
     }
 
     private static int getMaxStrongEntries() {
-        if (!configLoaded) {
+        if (!configLoaded && AtmMemOptConfig.isSpecLoaded()) {
             refreshConfig();
         }
         return cachedMaxStrongEntries;
     }
 
     private static int getMaxContainerEntries() {
-        if (!configLoaded) {
+        if (!configLoaded && AtmMemOptConfig.isSpecLoaded()) {
             refreshConfig();
         }
         return cachedMaxContainerEntries;
     }
 
     private static int getMaxEmptySlotLength() {
-        if (!configLoaded) {
+        if (!configLoaded && AtmMemOptConfig.isSpecLoaded()) {
             refreshConfig();
         }
         return cachedMaxEmptySlotLength;

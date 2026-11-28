@@ -66,7 +66,7 @@ public final class MobAiThrottleHelper {
     }
 
     private static void ensureConfigLoaded() {
-        if (!configLoaded) {
+        if (!configLoaded && AtmMemOptConfig.isSpecLoaded()) {
             refreshConfig();
         }
     }

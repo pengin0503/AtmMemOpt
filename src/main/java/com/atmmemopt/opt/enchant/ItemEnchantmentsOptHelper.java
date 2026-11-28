@@ -38,6 +38,9 @@ public final class ItemEnchantmentsOptHelper {
     }
 
     public static void refreshConfig() {
+        if (!AtmMemOptConfig.isSpecLoaded()) {
+            return;
+        }
         try {
             cachedMaxEntries = AtmMemOptConfig.ITEM_ENCHANTMENTS_MAX_CACHE_ENTRIES.get();
             configLoaded = true;
@@ -51,7 +54,7 @@ public final class ItemEnchantmentsOptHelper {
     }
 
     private static int getMaxEntries() {
-        if (!configLoaded) {
+        if (!configLoaded && AtmMemOptConfig.isSpecLoaded()) {
             refreshConfig();
         }
         return cachedMaxEntries;

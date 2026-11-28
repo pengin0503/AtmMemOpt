@@ -89,6 +89,10 @@ public final class AtmMemOptConfig {
     public static final ModConfigSpec.BooleanValue ENABLE_FONT_NATIVE_IMAGE_RELEASE;
     public static final ModConfigSpec.BooleanValue ENABLE_RELOAD_ARTIFACT_AUDIT;
     public static final ModConfigSpec.BooleanValue ENABLE_MODEL_BAKERY_CLEANUP;
+    public static final ModConfigSpec.BooleanValue ENABLE_MODEL_VERTEX_DEDUP;
+    public static final ModConfigSpec.IntValue MODEL_VERTEX_MAX_CACHE_ENTRIES;
+    public static final ModConfigSpec.BooleanValue ENABLE_JEI_TYPED_ITEM_STACK_DEDUP;
+    public static final ModConfigSpec.IntValue JEI_TYPED_ITEM_STACK_MAX_CACHE_ENTRIES;
 
     private static volatile Map<String, String> earlyValues;
 
@@ -156,7 +160,7 @@ public final class AtmMemOptConfig {
 
         VOXEL_SHAPE_MAX_CACHE_ENTRIES = builder
                 .comment("Module 7: Maximum entries in VoxelShape intern cache to avoid CHM/key bloat from rare shapes (0 disables VoxelShape body caching while keeping DoubleArrayList deduplication).")
-                .defineInRange("voxelShapeMaxCacheEntries", 32768, 0, 262144);
+                .defineInRange("voxelShapeMaxCacheEntries", 65536, 0, 262144);
 
         VOXEL_SHAPE_COORD_LIST_MAX_LENGTH = builder
                 .comment("Module 7: Coordinate DoubleList arrays longer than this are returned uncached (bounds the size of each cached double[] value).")
@@ -164,7 +168,7 @@ public final class AtmMemOptConfig {
 
         VOXEL_SHAPE_DOUBLE_LIST_MAX_ENTRIES = builder
                 .comment("Module 7: Maximum entries in the strong DoubleArrayList coordinate cache (formerly a hard-coded 16384). This cache is also cleared on purge/reload.")
-                .defineInRange("voxelShapeDoubleListMaxEntries", 16384, 0, 262144);
+                .defineInRange("voxelShapeDoubleListMaxEntries", 32768, 0, 262144);
 
         DISCRETE_SHAPE_MAX_CACHE_ENTRIES = builder
                 .comment("Module 7: Maximum entries in the BitSetDiscreteVoxelShape weak cache (formerly a hard-coded 16384).")
@@ -407,11 +411,35 @@ public final class AtmMemOptConfig {
                 .comment("Module 26: AUDIT ONLY - cleanup is NOT implemented in this stage. Counts ModelBakery staging maps still reachable after a client model reload; never clears or modifies ModelBakery state. Requires restart (mixin toggle read at startup).")
                 .define("enableModelBakeryCleanup", false);
 
+        ENABLE_MODEL_VERTEX_DEDUP = builder
+                .comment("Module 27: Deduplicate effectively-immutable Vector3f positions created in ModelPart.Vertex within a bounded weak cache. Requires restart (mixin toggle read at startup).")
+                .define("enableModelVertexDedup", true);
+
+        MODEL_VERTEX_MAX_CACHE_ENTRIES = builder
+                .comment("Module 27: Maximum entries in the ModelPart.Vertex Vector3f weak intern cache (0 disables caching). Applied on config reload.")
+                .defineInRange("modelVertexMaxCacheEntries", 65536, 0, 262144);
+
+        ENABLE_JEI_TYPED_ITEM_STACK_DEDUP = builder
+                .comment("Module 28 (Client, JEI): Deduplicate immutable JEI NormalizedTypedItem and NormalizedTypedItemStack instances within a bounded weak cache. Requires restart (mixin toggle read at startup).")
+                .define("enableJeiTypedItemStackDedup", true);
+
+        JEI_TYPED_ITEM_STACK_MAX_CACHE_ENTRIES = builder
+                .comment("Module 28 (Client, JEI): Maximum combined entries in the JEI TypedItemStack weak intern caches (0 disables caching). Applied on config reload.")
+                .defineInRange("jeiTypedItemStackMaxCacheEntries", 65536, 0, 262144);
+
         builder.pop();
         SPEC = builder.build();
     }
 
     private AtmMemOptConfig() {
+    }
+
+    /**
+     * Fast, exception-free check for whether NeoForge's ModConfigSpec has been loaded.
+     * Prevents millions of IllegalStateException stack traces during early mod loading.
+     */
+    public static boolean isSpecLoaded() {
+        return SPEC.isLoaded();
     }
 
     /**

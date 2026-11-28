@@ -24,7 +24,7 @@ public final class UnfocusedFpsLimitHelper {
     }
 
     public static int getCachedLimit() {
-        if (!configLoaded) {
+        if (!configLoaded && AtmMemOptConfig.isSpecLoaded()) {
             refreshConfig();
         }
         return cachedLimit;

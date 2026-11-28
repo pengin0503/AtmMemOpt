@@ -120,7 +120,7 @@ public final class BerCullingHelper {
     }
 
     private static void ensureConfigLoaded() {
-        if (!configLoaded) {
+        if (!configLoaded && AtmMemOptConfig.isSpecLoaded()) {
             refreshConfig();
         }
     }

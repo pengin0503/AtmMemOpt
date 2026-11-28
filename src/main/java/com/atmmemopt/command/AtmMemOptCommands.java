@@ -9,6 +9,8 @@ import com.atmmemopt.opt.enchant.ItemEnchantmentsOptHelper;
 import com.atmmemopt.opt.font.FontNativeImageHelper;
 import com.atmmemopt.opt.iris.IrisCachePurger;
 import com.atmmemopt.opt.model.BakedQuadOptHelper;
+import com.atmmemopt.opt.model.ModelVertexOptHelper;
+import com.atmmemopt.opt.jei.JeiTypedItemStackOptHelper;
 import com.atmmemopt.opt.patch.DataComponentPatchOptHelper;
 import com.atmmemopt.opt.render.BerCullingHelper;
 import com.atmmemopt.opt.render.EntityCullingHelper;
@@ -171,6 +173,29 @@ public final class AtmMemOptCommands {
                 BakedQuadOptHelper.getEvictions()
         )).withStyle(ChatFormatting.GREEN));
 
+        sendAndLog(source, logBuf, Component.literal(String.format(
+                "M27 (ModelVertex): %s | hits=%d, cache=%d/%d, capRej=%d, evicted=%d",
+                AtmMemOptServerCommands.formatModuleState("M27", AtmMemOptConfig.ENABLE_MODEL_VERTEX_DEDUP.get()),
+                ModelVertexOptHelper.getHits(),
+                ModelVertexOptHelper.getCacheSize(),
+                ModelVertexOptHelper.getCachedMaxEntries(),
+                ModelVertexOptHelper.getCapRejections(),
+                ModelVertexOptHelper.getEvictions()
+        )).withStyle(ChatFormatting.GREEN));
+
+        boolean m28Cfg = ModList.get().isLoaded("jei") && AtmMemOptConfig.ENABLE_JEI_TYPED_ITEM_STACK_DEDUP.get();
+        sendAndLog(source, logBuf, Component.literal(String.format(
+                "M28 (JEI TypedItemStack): %s | plainHits=%d, patchedHits=%d, cache=%d+%d/%d, capRej=%d, evicted=%d",
+                AtmMemOptServerCommands.formatModuleState("M28", m28Cfg),
+                JeiTypedItemStackOptHelper.getPlainHits(),
+                JeiTypedItemStackOptHelper.getPatchedHits(),
+                JeiTypedItemStackOptHelper.getPlainCacheSize(),
+                JeiTypedItemStackOptHelper.getPatchedCacheSize(),
+                JeiTypedItemStackOptHelper.getCachedMaxEntries(),
+                JeiTypedItemStackOptHelper.getCapRejections(),
+                JeiTypedItemStackOptHelper.getEvictions()
+        )).withStyle(ChatFormatting.GREEN));
+
         AtmMemOpt.LOGGER.info("\n{}", logBuf);
         return 1;
     }
@@ -263,11 +288,13 @@ public final class AtmMemOptCommands {
         int m15Cleared = BakedQuadOptHelper.clearCache();
         int m16Cleared = TagEntryOptHelper.clearCache();
         int m22Cleared = StyleOptHelper.clearCache();
+        int m27Cleared = ModelVertexOptHelper.clearCache();
+        int m28Cleared = JeiTypedItemStackOptHelper.clearCache();
 
         Component msg = Component.literal(String.format(
-                "[AtmMemOpt] Purged caches: M3=%d, M4=%d, M6=%d, M7=%d, M10=%d, M12=%d, M13=%d, M15=%d, M16=%d, M22=%d",
+                "[AtmMemOpt] Purged caches: M3=%d, M4=%d, M6=%d, M7=%d, M10=%d, M12=%d, M13=%d, M15=%d, M16=%d, M22=%d, M27=%d, M28=%d",
                 m3Cleared, m4Cleared, m6Cleared, m7Cleared, m10Cleared, m12Cleared, m13Cleared, m15Cleared, m16Cleared,
-                m22Cleared
+                m22Cleared, m27Cleared, m28Cleared
         )).withStyle(ChatFormatting.GREEN);
         source.sendSuccess(() -> msg, false);
         AtmMemOpt.LOGGER.info("{}", msg.getString());

@@ -47,7 +47,7 @@ public final class StyleOptHelper {
     }
 
     private static int getMaxEntries() {
-        if (!configLoaded) {
+        if (!configLoaded && AtmMemOptConfig.isSpecLoaded()) {
             refreshConfig();
         }
         return cachedMaxEntries;

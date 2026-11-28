@@ -13,8 +13,12 @@
     "texture.SpriteContentsMixin",
     "model.BakedQuadAccessor",
     "model.FaceBakeryMixin",
+    "model.SimpleBakedModelMixin",
+    "model.ModelPartVertexMixin",
     "font.BitmapProviderMixin",
-    "bakery.ModelBakeryMixin"
+    "bakery.ModelBakeryMixin",
+    "jei.JeiNormalizedTypedItemStackMixin",
+    "jei.JeiTypedItemStackMixin"
   ],
   "compatibilityLevel": "JAVA_21",
   "injectors": {

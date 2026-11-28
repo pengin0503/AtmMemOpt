@@ -51,14 +51,14 @@ public final class ClimateParameterOptHelper {
     }
 
     private static int getMaxEntries() {
-        if (!configLoaded) {
+        if (!configLoaded && AtmMemOptConfig.isSpecLoaded()) {
             refreshConfig();
         }
         return cachedMaxEntries;
     }
 
     private static int getMaxArrayEntries() {
-        if (!configLoaded) {
+        if (!configLoaded && AtmMemOptConfig.isSpecLoaded()) {
             refreshConfig();
         }
         return cachedMaxArrayEntries;

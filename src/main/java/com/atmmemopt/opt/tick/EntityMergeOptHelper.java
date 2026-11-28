@@ -29,7 +29,7 @@ public final class EntityMergeOptHelper {
     }
 
     private static void ensureConfigLoaded() {
-        if (!configLoaded) {
+        if (!configLoaded && AtmMemOptConfig.isSpecLoaded()) {
             refreshConfig();
         }
     }

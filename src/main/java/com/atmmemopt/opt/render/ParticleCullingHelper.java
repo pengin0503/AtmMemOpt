@@ -35,7 +35,7 @@ public final class ParticleCullingHelper {
     }
 
     private static void ensureConfigLoaded() {
-        if (!configLoaded) {
+        if (!configLoaded && AtmMemOptConfig.isSpecLoaded()) {
             refreshConfig();
         }
     }

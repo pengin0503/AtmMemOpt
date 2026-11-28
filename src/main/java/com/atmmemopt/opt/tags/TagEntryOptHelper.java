@@ -40,7 +40,7 @@ public final class TagEntryOptHelper {
     }
 
     private static int getMaxEntries() {
-        if (!configLoaded) {
+        if (!configLoaded && AtmMemOptConfig.isSpecLoaded()) {
             refreshConfig();
         }
         return cachedMaxEntries;

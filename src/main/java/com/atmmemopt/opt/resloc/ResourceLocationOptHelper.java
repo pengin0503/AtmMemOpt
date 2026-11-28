@@ -15,7 +15,11 @@ import java.util.concurrent.atomic.LongAdder;
  */
 public final class ResourceLocationOptHelper {
     private static final ConcurrentHashMap<String, String> NAMESPACE_CACHE = new ConcurrentHashMap<>(512);
-    private static final ConcurrentHashMap<ResLocKey, KeyedResLocRef> CACHE = new ConcurrentHashMap<>(16384);
+    /**
+     * Self-keyed weak cache: each KeyedResLocRef implements LocKey and is stored as both key
+     * and value, eliminating a separate ResLocKey object per cached ResourceLocation (~24 B/entry).
+     */
+    private static final ConcurrentHashMap<LocKey, KeyedResLocRef> CACHE = new ConcurrentHashMap<>(16384);
     private static final ReferenceQueue<ResourceLocation> QUEUE = new ReferenceQueue<>();
 
     private static final LongAdder NAMESPACE_HITS = new LongAdder();
@@ -24,7 +28,7 @@ public final class ResourceLocationOptHelper {
     private static final LongAdder INSTANCE_EVICTIONS = new LongAdder();
     private static final LongAdder NAMESPACE_EVICTIONS = new LongAdder();
 
-    /** Reusable lookup key so cache hits do not allocate a ResLocKey per call. */
+    /** Reusable lookup key so cache hits do not allocate a key per call. */
     private static final ThreadLocal<LookupKey> LOOKUP_KEY = ThreadLocal.withInitial(LookupKey::new);
 
     private static volatile int cachedMaxEntries = 131072;
@@ -41,6 +45,9 @@ public final class ResourceLocationOptHelper {
     }
 
     public static void refreshConfig() {
+        if (!AtmMemOptConfig.isSpecLoaded()) {
+            return;
+        }
         try {
             conservativeCache = AtmMemOptConfig.RESOURCE_LOCATION_CONSERVATIVE_CACHE.get();
             int configured = AtmMemOptConfig.RESOURCE_LOCATION_MAX_CACHE_ENTRIES.get();
@@ -62,14 +69,14 @@ public final class ResourceLocationOptHelper {
     }
 
     private static int getMaxEntries() {
-        if (!configLoaded) {
+        if (!configLoaded && AtmMemOptConfig.isSpecLoaded()) {
             refreshConfig();
         }
         return cachedMaxEntries;
     }
 
     private static int getMaxNamespaceEntries() {
-        if (!configLoaded) {
+        if (!configLoaded && AtmMemOptConfig.isSpecLoaded()) {
             refreshConfig();
         }
         return cachedMaxNamespaceEntries;
@@ -142,9 +149,9 @@ public final class ResourceLocationOptHelper {
             return rl;
         }
 
-        ResLocKey key = new ResLocKey(namespace, path);
+        KeyedResLocRef candidateRef = new KeyedResLocRef(namespace, path, rl, QUEUE);
         final ResourceLocation[] resultHolder = new ResourceLocation[1];
-        CACHE.compute(key, (k, existingRef) -> {
+        CACHE.compute(candidateRef, (k, existingRef) -> {
             if (existingRef != null) {
                 ResourceLocation cached = existingRef.get();
                 if (cached != null) {
@@ -161,7 +168,7 @@ public final class ResourceLocationOptHelper {
                 return null;
             }
             resultHolder[0] = rl;
-            return new KeyedResLocRef(k, rl, QUEUE);
+            return candidateRef;
         });
         return resultHolder[0];
     }
@@ -180,7 +187,7 @@ public final class ResourceLocationOptHelper {
         Reference<? extends ResourceLocation> ref;
         while ((ref = QUEUE.poll()) != null) {
             KeyedResLocRef keyed = (KeyedResLocRef) ref;
-            CACHE.remove(keyed.key, keyed);
+            CACHE.remove(keyed, keyed);
         }
     }
 
@@ -221,17 +228,8 @@ public final class ResourceLocationOptHelper {
         return NAMESPACE_EVICTIONS.sum();
     }
 
-    private static final class KeyedResLocRef extends WeakReference<ResourceLocation> {
-        final ResLocKey key;
-
-        KeyedResLocRef(ResLocKey key, ResourceLocation referent, ReferenceQueue<ResourceLocation> queue) {
-            super(referent, queue);
-            this.key = key;
-        }
-    }
-
     /**
-     * Common view of a cache key: the immutable stored key and the mutable lookup probe
+     * Common view of a cache key: the immutable stored KeyedResLocRef and the mutable lookup probe
      * compare through this type so equals() is symmetric in both directions.
      */
     private interface LocKey {
@@ -248,12 +246,13 @@ public final class ResourceLocationOptHelper {
                 && (self.path() == other.path() || self.path().equals(other.path()));
     }
 
-    private static final class ResLocKey implements LocKey {
+    private static final class KeyedResLocRef extends WeakReference<ResourceLocation> implements LocKey {
         final String namespace;
         final String path;
         final int hash;
 
-        ResLocKey(String namespace, String path) {
+        KeyedResLocRef(String namespace, String path, ResourceLocation referent, ReferenceQueue<ResourceLocation> queue) {
+            super(referent, queue);
             this.namespace = namespace;
             this.path = path;
             this.hash = 31 * namespace.hashCode() + path.hashCode();
