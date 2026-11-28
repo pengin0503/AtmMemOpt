@@ -332,6 +332,7 @@ public final class BerCullingHelper {
     public static void resetDiag() {
         clearClassStats();
         CULLED_COUNT.reset();
+        SHADOW_CULLED_COUNT.reset();
         RENDERED_COUNT.reset();
     }
 

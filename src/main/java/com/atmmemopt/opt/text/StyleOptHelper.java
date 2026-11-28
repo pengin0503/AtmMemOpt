@@ -17,11 +17,14 @@ import java.util.concurrent.atomic.LongAdder;
  *
  * Only the exact {@code net.minecraft.network.chat.Style} class is interned; subclasses and
  * styles carrying a click event, hover event, font or insertion are returned untouched.
- * Values are weakly referenced so modded tooltip trees do not pin cache entries forever.
+ *
+ * Packs hasColor + all 5 nullable tri-state Booleans into a single int bitmask and uses a
+ * self-keyed WeakReference + ThreadLocal probe for zero-allocation cache hits.
  */
 public final class StyleOptHelper {
-    private static final ConcurrentHashMap<PlainStyleKey, KeyedStyleRef> CACHE = new ConcurrentHashMap<>(4096);
+    private static final ConcurrentHashMap<StyleKey, KeyedStyleRef> CACHE = new ConcurrentHashMap<>(4096);
     private static final ReferenceQueue<Style> QUEUE = new ReferenceQueue<>();
+    private static final ThreadLocal<LookupStyleKey> LOOKUP_KEY = ThreadLocal.withInitial(LookupStyleKey::new);
 
     private static final LongAdder HITS = new LongAdder();
     private static final LongAdder EMPTY_UNIFIED = new LongAdder();
@@ -34,6 +37,9 @@ public final class StyleOptHelper {
     }
 
     public static void refreshConfig() {
+        if (!AtmMemOptConfig.isSpecLoaded()) {
+            return;
+        }
         try {
             cachedMaxEntries = AtmMemOptConfig.PLAIN_STYLE_MAX_CACHE_ENTRIES.get();
             configLoaded = true;
@@ -51,6 +57,10 @@ public final class StyleOptHelper {
             refreshConfig();
         }
         return cachedMaxEntries;
+    }
+
+    private static int triState(Boolean b) {
+        return b == null ? 0 : (b ? 2 : 1);
     }
 
     /**
@@ -81,17 +91,15 @@ public final class StyleOptHelper {
         if (color != null) {
             colorValue = color.getValue();
         }
-        // isBold()/isItalic()/... return false for both "inherit" (null) and an explicit
-        // false, so they would wrongly unify an inheriting style with one that disables the
-        // same attribute. Read the nullable fields through the mixin accessor instead.
-        Boolean bold = accessor.atmmemopt$getBold();
-        Boolean italic = accessor.atmmemopt$getItalic();
-        Boolean underlined = accessor.atmmemopt$getUnderlined();
-        Boolean strikethrough = accessor.atmmemopt$getStrikethrough();
-        Boolean obfuscated = accessor.atmmemopt$getObfuscated();
+        // Nullable Boolean fields: null = inherit (0), false = explicit off (1), true = explicit on (2).
+        int flags = (color != null ? 1 : 0)
+                | (triState(accessor.atmmemopt$getBold()) << 1)
+                | (triState(accessor.atmmemopt$getItalic()) << 3)
+                | (triState(accessor.atmmemopt$getUnderlined()) << 5)
+                | (triState(accessor.atmmemopt$getStrikethrough()) << 7)
+                | (triState(accessor.atmmemopt$getObfuscated()) << 9);
 
-        if (color == null && bold == null && italic == null && underlined == null
-                && strikethrough == null && obfuscated == null) {
+        if (flags == 0) {
             EMPTY_UNIFIED.increment();
             return Style.EMPTY;
         }
@@ -102,8 +110,8 @@ public final class StyleOptHelper {
         }
         drainQueue();
 
-        PlainStyleKey key = new PlainStyleKey(colorValue, color != null, bold, italic, underlined, strikethrough, obfuscated);
-        KeyedStyleRef fastRef = CACHE.get(key);
+        LookupStyleKey lookup = LOOKUP_KEY.get().set(colorValue, flags);
+        KeyedStyleRef fastRef = CACHE.get(lookup);
         if (fastRef != null) {
             Style cached = fastRef.get();
             if (cached != null) {
@@ -117,8 +125,9 @@ public final class StyleOptHelper {
             return style;
         }
 
+        KeyedStyleRef candidateRef = new KeyedStyleRef(colorValue, flags, style, QUEUE);
         final Style[] resultHolder = new Style[1];
-        CACHE.compute(key, (k, existingRef) -> {
+        CACHE.compute(candidateRef, (k, existingRef) -> {
             if (existingRef != null) {
                 Style cached = existingRef.get();
                 if (cached != null) {
@@ -134,7 +143,7 @@ public final class StyleOptHelper {
                 return null;
             }
             resultHolder[0] = style;
-            return new KeyedStyleRef(k, style, QUEUE);
+            return candidateRef;
         });
         return resultHolder[0];
     }
@@ -152,7 +161,7 @@ public final class StyleOptHelper {
         Reference<? extends Style> ref;
         while ((ref = QUEUE.poll()) != null) {
             KeyedStyleRef keyed = (KeyedStyleRef) ref;
-            CACHE.remove(keyed.key, keyed);
+            CACHE.remove(keyed, keyed);
         }
     }
 
@@ -177,17 +186,93 @@ public final class StyleOptHelper {
         return getMaxEntries();
     }
 
-    // Nullable Boolean components are deliberate: null means "inherit", false means "explicitly off".
-    private record PlainStyleKey(int colorValue, boolean hasColor, Boolean bold, Boolean italic,
-                                 Boolean underlined, Boolean strikethrough, Boolean obfuscated) {
+    private interface StyleKey {
+        int colorValue();
+        int flags();
+        int hash();
     }
 
-    private static final class KeyedStyleRef extends WeakReference<Style> {
-        final PlainStyleKey key;
+    private static boolean keysEqual(StyleKey self, Object obj) {
+        if (self == obj) return true;
+        if (!(obj instanceof StyleKey other)) return false;
+        return self.hash() == other.hash()
+                && self.colorValue() == other.colorValue()
+                && self.flags() == other.flags();
+    }
 
-        KeyedStyleRef(PlainStyleKey key, Style referent, ReferenceQueue<Style> queue) {
+    private static final class KeyedStyleRef extends WeakReference<Style> implements StyleKey {
+        final int colorValue;
+        final int flags;
+        final int hash;
+
+        KeyedStyleRef(int colorValue, int flags, Style referent, ReferenceQueue<Style> queue) {
             super(referent, queue);
-            this.key = key;
+            this.colorValue = colorValue;
+            this.flags = flags;
+            this.hash = 31 * colorValue + flags;
+        }
+
+        @Override
+        public int colorValue() {
+            return colorValue;
+        }
+
+        @Override
+        public int flags() {
+            return flags;
+        }
+
+        @Override
+        public int hash() {
+            return hash;
+        }
+
+        @Override
+        public int hashCode() {
+            return hash;
+        }
+
+        @Override
+        public boolean equals(Object obj) {
+            return keysEqual(this, obj);
+        }
+    }
+
+    private static final class LookupStyleKey implements StyleKey {
+        private int colorValue;
+        private int flags;
+        private int hash;
+
+        LookupStyleKey set(int colorValue, int flags) {
+            this.colorValue = colorValue;
+            this.flags = flags;
+            this.hash = 31 * colorValue + flags;
+            return this;
+        }
+
+        @Override
+        public int colorValue() {
+            return colorValue;
+        }
+
+        @Override
+        public int flags() {
+            return flags;
+        }
+
+        @Override
+        public int hash() {
+            return hash;
+        }
+
+        @Override
+        public int hashCode() {
+            return hash;
+        }
+
+        @Override
+        public boolean equals(Object obj) {
+            return keysEqual(this, obj);
         }
     }
 }

@@ -10,6 +10,7 @@ import com.atmmemopt.opt.font.FontNativeImageHelper;
 import com.atmmemopt.opt.iris.IrisCachePurger;
 import com.atmmemopt.opt.model.BakedQuadOptHelper;
 import com.atmmemopt.opt.model.ModelVertexOptHelper;
+import com.atmmemopt.opt.jei.JeiFuelRecipeCacheHelper;
 import com.atmmemopt.opt.jei.JeiTypedItemStackOptHelper;
 import com.atmmemopt.opt.patch.DataComponentPatchOptHelper;
 import com.atmmemopt.opt.render.BerCullingHelper;
@@ -99,12 +100,13 @@ public final class AtmMemOptCommands {
         boolean m8JeiCfg = ModList.get().isLoaded("jei") && AtmMemOptConfig.ENABLE_JEI_PARALLEL_FILTER.get();
         boolean m8JeiStuffCfg = ModList.get().isLoaded("jeistuff") && AtmMemOptConfig.ENABLE_JEISTUFF_SKIP_LOOT_SCAN.get();
         sendAndLog(source, logBuf, Component.literal(String.format(
-                "M8 (Startup/Load): jeiParallel=%s (last=%dms, lazyTips=%d, deferred=%d, deferredDiscarded=%d), jeiStuffSkip=%s (skipped=%d), reloadProfiles=%d",
+                "M8 (Startup/Load): jeiParallel=%s (last=%dms, lazyTips=%d, deferred=%d, deferredDiscarded=%d, fuelCacheHits=%d), jeiStuffSkip=%s (skipped=%d), reloadProfiles=%d",
                 AtmMemOptServerCommands.formatModuleState("M8a", m8JeiCfg),
                 JeiFilterOptHelper.getLastBuildMs(),
                 JeiFilterOptHelper.getLazyTooltipBuilds(),
                 JeiFilterOptHelper.getDeferredElementCount(),
                 JeiFilterOptHelper.getDeferredDiscarded(),
+                JeiFuelRecipeCacheHelper.getHits(),
                 AtmMemOptServerCommands.formatModuleState("M8b", m8JeiStuffCfg),
                 ReloadProfiler.getJeiStuffLootSkipped(),
                 ReloadProfiler.getReloadProfilesLogged()

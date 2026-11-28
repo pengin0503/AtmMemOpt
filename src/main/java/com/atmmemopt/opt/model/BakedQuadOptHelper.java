@@ -22,11 +22,13 @@ import java.util.concurrent.atomic.LongAdder;
  * constructor was incorrect because the canonical array was mutated by those transformers.
  */
 public final class BakedQuadOptHelper {
-    private static final ConcurrentHashMap<WeakVertexRef, WeakVertexRef> CACHE = new ConcurrentHashMap<>(8192);
+    private static final ConcurrentHashMap<VertexKey, WeakVertexRef> CACHE = new ConcurrentHashMap<>(8192);
     private static final ReferenceQueue<int[]> QUEUE = new ReferenceQueue<>();
+    private static final ThreadLocal<LookupVertexKey> VERTEX_LOOKUP = ThreadLocal.withInitial(LookupVertexKey::new);
 
-    private static final ConcurrentHashMap<WeakQuadRef, WeakQuadRef> QUAD_CACHE = new ConcurrentHashMap<>(8192);
+    private static final ConcurrentHashMap<QuadKey, WeakQuadRef> QUAD_CACHE = new ConcurrentHashMap<>(8192);
     private static final ReferenceQueue<BakedQuad> QUAD_QUEUE = new ReferenceQueue<>();
+    private static final ThreadLocal<LookupQuadKey> QUAD_LOOKUP = ThreadLocal.withInitial(LookupQuadKey::new);
 
     private static final LongAdder VERTEX_HITS = new LongAdder();
     private static final LongAdder QUAD_HITS = new LongAdder();
@@ -44,6 +46,9 @@ public final class BakedQuadOptHelper {
     }
 
     public static void refreshConfig() {
+        if (!AtmMemOptConfig.isSpecLoaded()) {
+            return;
+        }
         try {
             cachedMaxEntries = AtmMemOptConfig.BAKED_QUAD_MAX_CACHE_ENTRIES.get();
             cachedMaxQuadEntries = AtmMemOptConfig.BAKED_QUAD_MAX_QUAD_ENTRIES.get();
@@ -108,8 +113,13 @@ public final class BakedQuadOptHelper {
         drainQueue();
 
         int hash = Arrays.hashCode(vertices);
-        WeakVertexRef lookup = new WeakVertexRef(vertices, hash, null);
-        WeakVertexRef fastRef = CACHE.get(lookup);
+        LookupVertexKey lookup = VERTEX_LOOKUP.get().set(vertices, hash);
+        WeakVertexRef fastRef;
+        try {
+            fastRef = CACHE.get(lookup);
+        } finally {
+            lookup.clear();
+        }
         if (fastRef != null) {
             int[] cached = fastRef.get();
             if (cached != null) {
@@ -166,8 +176,13 @@ public final class BakedQuadOptHelper {
         drainQuadQueue();
 
         int hash = hashQuad(quad);
-        WeakQuadRef lookup = new WeakQuadRef(quad, hash, null);
-        WeakQuadRef fastRef = QUAD_CACHE.get(lookup);
+        LookupQuadKey lookup = QUAD_LOOKUP.get().set(quad, hash);
+        WeakQuadRef fastRef;
+        try {
+            fastRef = QUAD_CACHE.get(lookup);
+        } finally {
+            lookup.clear();
+        }
         if (fastRef != null) {
             BakedQuad cached = fastRef.get();
             if (cached != null) {
@@ -311,11 +326,25 @@ public final class BakedQuadOptHelper {
         return QUAD_CAP_REJECTIONS.sum();
     }
 
+    private interface QuadKey {
+        BakedQuad quad();
+        int hash();
+    }
+
+    private static boolean quadKeysEqual(QuadKey self, Object obj) {
+        if (self == obj) return true;
+        if (!(obj instanceof QuadKey other)) return false;
+        if (self.hash() != other.hash()) return false;
+        BakedQuad a = self.quad();
+        BakedQuad b = other.quad();
+        return a != null && b != null && quadsEqual(a, b);
+    }
+
     /**
      * Weak canonical key/value for BakedQuad instances. Holds no strong references to
      * vertices or TextureAtlasSprite so resource reloads can reclaim all cached quads.
      */
-    private static final class WeakQuadRef extends WeakReference<BakedQuad> {
+    private static final class WeakQuadRef extends WeakReference<BakedQuad> implements QuadKey {
         final int hash;
 
         WeakQuadRef(BakedQuad referent, int hash, ReferenceQueue<BakedQuad> queue) {
@@ -324,26 +353,81 @@ public final class BakedQuadOptHelper {
         }
 
         @Override
+        public BakedQuad quad() {
+            return get();
+        }
+
+        @Override
+        public int hash() {
+            return hash;
+        }
+
+        @Override
         public int hashCode() {
             return hash;
         }
 
         @Override
         public boolean equals(Object obj) {
-            if (this == obj) return true;
-            if (!(obj instanceof WeakQuadRef other)) return false;
-            if (this.hash != other.hash) return false;
-            BakedQuad a = this.get();
-            BakedQuad b = other.get();
-            return a != null && b != null && quadsEqual(a, b);
+            return quadKeysEqual(this, obj);
         }
+    }
+
+    private static final class LookupQuadKey implements QuadKey {
+        private BakedQuad quad;
+        private int hash;
+
+        LookupQuadKey set(BakedQuad quad, int hash) {
+            this.quad = quad;
+            this.hash = hash;
+            return this;
+        }
+
+        void clear() {
+            this.quad = null;
+            this.hash = 0;
+        }
+
+        @Override
+        public BakedQuad quad() {
+            return quad;
+        }
+
+        @Override
+        public int hash() {
+            return hash;
+        }
+
+        @Override
+        public int hashCode() {
+            return hash;
+        }
+
+        @Override
+        public boolean equals(Object obj) {
+            return quadKeysEqual(this, obj);
+        }
+    }
+
+    private interface VertexKey {
+        int[] vertices();
+        int hash();
+    }
+
+    private static boolean vertexKeysEqual(VertexKey self, Object obj) {
+        if (self == obj) return true;
+        if (!(obj instanceof VertexKey other)) return false;
+        if (self.hash() != other.hash()) return false;
+        int[] a = self.vertices();
+        int[] b = other.vertices();
+        return a != null && b != null && (a == b || Arrays.equals(a, b));
     }
 
     /**
      * Weak canonical key/value for int[] vertex arrays. Holds no strong reference to
      * the array so GC can reclaim unreferenced vertex arrays and enqueue removal.
      */
-    private static final class WeakVertexRef extends WeakReference<int[]> {
+    private static final class WeakVertexRef extends WeakReference<int[]> implements VertexKey {
         final int hash;
 
         WeakVertexRef(int[] referent, int hash, ReferenceQueue<int[]> queue) {
@@ -352,18 +436,59 @@ public final class BakedQuadOptHelper {
         }
 
         @Override
+        public int[] vertices() {
+            return get();
+        }
+
+        @Override
+        public int hash() {
+            return hash;
+        }
+
+        @Override
         public int hashCode() {
             return hash;
         }
 
         @Override
         public boolean equals(Object obj) {
-            if (this == obj) return true;
-            if (!(obj instanceof WeakVertexRef other)) return false;
-            if (this.hash != other.hash) return false;
-            int[] a = this.get();
-            int[] b = other.get();
-            return a != null && b != null && (a == b || Arrays.equals(a, b));
+            return vertexKeysEqual(this, obj);
+        }
+    }
+
+    private static final class LookupVertexKey implements VertexKey {
+        private int[] vertices;
+        private int hash;
+
+        LookupVertexKey set(int[] vertices, int hash) {
+            this.vertices = vertices;
+            this.hash = hash;
+            return this;
+        }
+
+        void clear() {
+            this.vertices = null;
+            this.hash = 0;
+        }
+
+        @Override
+        public int[] vertices() {
+            return vertices;
+        }
+
+        @Override
+        public int hash() {
+            return hash;
+        }
+
+        @Override
+        public int hashCode() {
+            return hash;
+        }
+
+        @Override
+        public boolean equals(Object obj) {
+            return vertexKeysEqual(this, obj);
         }
     }
 }

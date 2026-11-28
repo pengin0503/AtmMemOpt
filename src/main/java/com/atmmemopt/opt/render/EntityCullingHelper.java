@@ -170,7 +170,7 @@ public final class EntityCullingHelper {
      * for distant entities and tiny drops, saving both Render-thread CPU and GPU bandwidth.
      */
     public static boolean shouldCullBlobShadow(Entity entity, double camX, double camY, double camZ) {
-        if (entity == null || cachedBlobShadowDist <= 0) {
+        if (entity == null) {
             return false;
         }
         ensureConfigLoaded();
@@ -252,6 +252,9 @@ public final class EntityCullingHelper {
     public static void resetDiag() {
         clearClassStats();
         CULLED_COUNT.reset();
+        SHADOW_PASS_CULLED_COUNT.reset();
+        BLOB_SHADOWS_CULLED.reset();
+        NAME_TAGS_CULLED.reset();
         RENDERED_COUNT.reset();
     }
 

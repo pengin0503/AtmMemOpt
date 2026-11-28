@@ -11,6 +11,7 @@ import com.atmmemopt.opt.irons.SpellContainerOptHelper;
 import com.atmmemopt.opt.model.BakedQuadOptHelper;
 import com.atmmemopt.opt.model.ModelBakeryAuditHelper;
 import com.atmmemopt.opt.model.ModelVertexOptHelper;
+import com.atmmemopt.opt.jei.JeiFuelRecipeCacheHelper;
 import com.atmmemopt.opt.jei.JeiTypedItemStackOptHelper;
 import com.atmmemopt.opt.patch.DataComponentPatchOptHelper;
 import com.atmmemopt.opt.render.BerCullingHelper;
@@ -68,6 +69,7 @@ public class AtmMemOpt {
             TagEntryOptHelper.clearCache();
             if (FMLEnvironment.dist == Dist.CLIENT) {
                 JeiTypedItemStackOptHelper.clearCache();
+                JeiFuelRecipeCacheHelper.clearCache();
             }
         });
 
@@ -133,6 +135,7 @@ public class AtmMemOpt {
                 BakedQuadOptHelper.clearCache();
                 ModelVertexOptHelper.clearCache();
                 JeiTypedItemStackOptHelper.clearCache();
+                JeiFuelRecipeCacheHelper.clearCache();
                 FontNativeImageHelper.reset();
                 ModelBakeryAuditHelper.reset();
             });

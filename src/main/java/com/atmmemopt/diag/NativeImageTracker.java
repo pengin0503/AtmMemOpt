@@ -32,6 +32,9 @@ public final class NativeImageTracker {
     }
 
     public static void refreshConfig() {
+        if (!AtmMemOptConfig.isSpecLoaded()) {
+            return;
+        }
         try {
             maxSites = Math.max(0, AtmMemOptConfig.NATIVE_IMAGE_DIAG_MAX_SITES.get());
             shallow = AtmMemOptConfig.NATIVE_IMAGE_DIAG_SHALLOW.get();
