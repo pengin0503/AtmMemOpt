@@ -1,6 +1,9 @@
 package com.atmmemopt.opt.jei;
 
+import com.mojang.serialization.Codec;
 import net.minecraft.core.Holder;
+import net.minecraft.core.component.DataComponentPatch;
+import net.minecraft.core.component.DataComponentType;
 import net.minecraft.world.item.Item;
 import org.junit.jupiter.api.Test;
 
@@ -57,6 +60,55 @@ class JeiTypedItemStackOptHelperTest {
             assertEquals(beforeRej, JeiTypedItemStackOptHelper.getCapRejections());
 
             assertEquals(1, JeiTypedItemStackOptHelper.getPlainCacheSize());
+        } finally {
+            maxField.set(null, prevMax);
+            loadedField.set(null, prevLoaded);
+            JeiTypedItemStackOptHelper.clearCache();
+        }
+    }
+
+    @Test
+    void testPatchedInterningUsesPatchIdentityAndRejectsAtCap() throws Exception {
+        JeiTypedItemStackOptHelper.clearCache();
+        long hitsBefore = JeiTypedItemStackOptHelper.getPatchedHits();
+        Holder<Item> holder = Holder.direct(null);
+        DataComponentType<Integer> type = DataComponentType.<Integer>builder().persistent(Codec.INT).build();
+        DataComponentPatch patch1 = DataComponentPatch.builder().set(type, 1).build();
+        DataComponentPatch patch2 = DataComponentPatch.builder().set(type, 2).build();
+
+        Object inst1 = new Object();
+        Object inst2 = new Object();
+        assertSame(inst1, JeiTypedItemStackOptHelper.intern(holder, patch1, inst1));
+        assertSame(inst1, JeiTypedItemStackOptHelper.intern(holder, patch1, inst2),
+                "Same holder + patch instance must hit the patched cache");
+        assertTrue(JeiTypedItemStackOptHelper.getPatchedHits() > hitsBefore);
+        assertEquals(1, JeiTypedItemStackOptHelper.getPatchedCacheSize());
+
+        // A distinct patch instance (even with equal content) is a distinct identity key.
+        DataComponentPatch patch1Copy = DataComponentPatch.builder().set(type, 1).build();
+        Object inst3 = new Object();
+        assertSame(inst3, JeiTypedItemStackOptHelper.intern(holder, patch1Copy, inst3));
+        assertEquals(2, JeiTypedItemStackOptHelper.getPatchedCacheSize());
+        assertSame(inst3, JeiTypedItemStackOptHelper.intern(holder, patch2, inst3));
+
+        Field maxField = JeiTypedItemStackOptHelper.class.getDeclaredField("cachedMaxEntries");
+        Field loadedField = JeiTypedItemStackOptHelper.class.getDeclaredField("configLoaded");
+        maxField.setAccessible(true);
+        loadedField.setAccessible(true);
+        int prevMax = (int) maxField.get(null);
+        boolean prevLoaded = (boolean) loadedField.get(null);
+        try {
+            JeiTypedItemStackOptHelper.clearCache();
+            maxField.set(null, 1);
+            loadedField.set(null, true);
+            long beforeRej = JeiTypedItemStackOptHelper.getCapRejections();
+            Holder<Item> otherHolder = Holder.direct(null);
+            Object o1 = new Object();
+            Object o2 = new Object();
+            assertSame(o1, JeiTypedItemStackOptHelper.intern(holder, patch1, o1));
+            assertSame(o2, JeiTypedItemStackOptHelper.intern(otherHolder, patch1, o2));
+            assertEquals(beforeRej + 1, JeiTypedItemStackOptHelper.getCapRejections());
+            assertEquals(1, JeiTypedItemStackOptHelper.getPatchedCacheSize());
         } finally {
             maxField.set(null, prevMax);
             loadedField.set(null, prevLoaded);

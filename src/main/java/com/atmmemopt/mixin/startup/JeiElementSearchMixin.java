@@ -227,9 +227,8 @@ public abstract class JeiElementSearchMixin {
          */
     }
 
-    // Must inject at HEAD, not TAIL: JEI 19.70+ is compiled with R8 full mode, which reuses
-    // parameter local slots (local 0 `this` -> IListElement, local 2 -> Iterator) before return,
-    // causing a JVM VerifyError when Mixin loads those slots for a TAIL callback.
+    // Must inject at HEAD, not TAIL: some JEI builds are R8-compiled and reuse parameter
+    // local slots before return, which can cause a JVM VerifyError for a TAIL callback.
     @Inject(method = "add", at = @At("HEAD"), require = 0)
     private void atmmemopt$syncDeferredAdd(
             IListElementInfo<?> info,
@@ -246,20 +245,33 @@ public abstract class JeiElementSearchMixin {
         }
     }
 
-    // Must inject at HEAD for the same R8 reason: rebuildSearchIndexes overwrites local 1
-    // (`indexes`: Set -> Iterator at @6 astore_1) before return.
-    @Inject(method = "rebuildSearchIndexes", at = @At("HEAD"), require = 0)
-    private void atmmemopt$clearDeferredOnExplicitRebuild(
-            Set<ElementSearchIndex> indexes,
+    // Clear only AFTER a successful TOOLTIPS rebuild. Clearing at HEAD of rebuildSearchIndexes
+    // removed the snapshot / live-view fallback when JEI's rebuild threw, and '$' tooltip search
+    // then stayed empty for the session. WrapOperation calls the original first (so a failed
+    // rebuild keeps the fallback) and captures arguments at the call site instead of reading
+    // possibly reused locals at RETURN (the R8 concern described above).
+    @WrapOperation(
+            method = "rebuildSearchIndexes",
+            at = @At(
+                    value = "INVOKE",
+                    target = "Lmezz/jei/gui/search/ElementSearch;rebuildSearchIndex(Lmezz/jei/gui/search/ElementSearchIndex;Ljava/util/Collection;)V"
+            ),
+            require = 0
+    )
+    private void atmmemopt$clearDeferredOnSuccessfulRebuild(
+            ElementSearchIndex index,
             Collection<IListElementInfo<?>> elements,
-            CallbackInfo ci
+            Operation<Void> original
     ) {
-        if (indexes != null && indexes.contains(ElementSearchIndex.TOOLTIPS)) {
-            this.atmmemopt$deferredTooltipElements = null;
-            this.atmmemopt$deferredSnapshotNanos = 0L;
-            this.atmmemopt$ttlDiscarded = false;
-            this.atmmemopt$liveElementInfos = null;
-            JeiFilterOptHelper.recordDeferredConsumed();
+        original.call(index, elements);
+        if (index == ElementSearchIndex.TOOLTIPS) {
+            synchronized (this) {
+                this.atmmemopt$deferredTooltipElements = null;
+                this.atmmemopt$deferredSnapshotNanos = 0L;
+                this.atmmemopt$ttlDiscarded = false;
+                this.atmmemopt$liveElementInfos = null;
+                JeiFilterOptHelper.recordDeferredConsumed();
+            }
         }
     }
 }

@@ -43,8 +43,9 @@ class ModelVertexOptHelperTest {
             long beforeRej = ModelVertexOptHelper.getCapRejections();
 
             Vector3f first = ModelVertexOptHelper.internVector3f(1.0f, 2.0f, 3.0f);
-            Vector3f firstHit = ModelVertexOptHelper.internVector3f(1.0f, 2.0f, 3.0f);
-            assertSame(first, firstHit);
+            Vector3f duplicate = new Vector3f(1.0f, 2.0f, 3.0f);
+            Vector3f firstHit = ModelVertexOptHelper.internVector3f(duplicate.x, duplicate.y, duplicate.z);
+            assertSame(first, firstHit, "A separately constructed Vector3f with identical bits must hit the cache");
             assertEquals(beforeRej, ModelVertexOptHelper.getCapRejections());
 
             Vector3f second = ModelVertexOptHelper.internVector3f(4.0f, 5.0f, 6.0f);

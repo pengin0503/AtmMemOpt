@@ -9,37 +9,49 @@ import java.util.concurrent.atomic.LongAdder;
  * per IIngredientManager instance so VanillaPlugin's duplicate 90,000+ item scan only runs once.
  */
 public final class JeiFuelRecipeCacheHelper {
-    private static volatile WeakReference<Object> lastManager = new WeakReference<>(null);
-    private static volatile WeakReference<List<?>> lastResult = new WeakReference<>(null);
+    /** Manager and result are published together in one volatile field so a concurrent
+     * getCached() can never pair a new manager with the previous manager's result. */
+    private static volatile CacheEntry lastEntry = CacheEntry.EMPTY;
     private static final LongAdder HITS = new LongAdder();
 
     private JeiFuelRecipeCacheHelper() {
     }
 
     public static List<?> getCached(Object ingredientManager) {
-        if (ingredientManager != null && lastManager.get() == ingredientManager) {
-            List<?> cached = lastResult.get();
-            if (cached != null) {
-                HITS.increment();
-                return cached;
-            }
+        if (ingredientManager == null) {
+            return null;
+        }
+        CacheEntry entry = lastEntry;
+        if (entry.manager() == null || entry.manager().get() != ingredientManager) {
+            return null;
+        }
+        List<?> cached = entry.result() == null ? null : entry.result().get();
+        if (cached != null) {
+            HITS.increment();
+            return cached;
         }
         return null;
     }
 
     public static void put(Object ingredientManager, List<?> result) {
         if (ingredientManager != null && result != null) {
-            lastManager = new WeakReference<>(ingredientManager);
-            lastResult = new WeakReference<>(result);
+            lastEntry = new CacheEntry(
+                    new WeakReference<>(ingredientManager),
+                    new WeakReference<>(result)
+            );
         }
     }
 
     public static void clearCache() {
-        lastManager = new WeakReference<>(null);
-        lastResult = new WeakReference<>(null);
+        lastEntry = CacheEntry.EMPTY;
+        HITS.reset();
     }
 
     public static long getHits() {
         return HITS.sum();
+    }
+
+    private record CacheEntry(WeakReference<Object> manager, WeakReference<List<?>> result) {
+        static final CacheEntry EMPTY = new CacheEntry(null, null);
     }
 }

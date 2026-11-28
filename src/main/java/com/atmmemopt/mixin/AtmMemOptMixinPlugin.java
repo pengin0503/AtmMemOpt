@@ -121,9 +121,14 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
         if (relative.equals("render.ParticleEngineMixin")) {
             return recordAndReturn("M9c", AtmMemOptConfig.getEarlyBoolean("enableParticleDistanceCulling", true));
         }
-        if (relative.equals("render.EntityRenderDispatcherMixin")
-                || relative.equals("render.EntityRendererNameTagMixin")) {
+        if (relative.equals("render.EntityRenderDispatcherMixin")) {
             return recordAndReturn("M9d", AtmMemOptConfig.getEarlyBoolean("enableEntityDistanceCulling", true));
+        }
+        // Nameplate culling has its own toggle so users can keep entity culling while
+        // leaving all nameplates visible (default ON to preserve existing behaviour).
+        if (relative.equals("render.EntityRendererNameTagMixin")) {
+            return recordAndReturn("M9d", AtmMemOptConfig.getEarlyBoolean("enableEntityDistanceCulling", true)
+                    && AtmMemOptConfig.getEarlyBoolean("enableNameplateCulling", true));
         }
 
         // Module 10: DataComponentPatch interning & CoW map sharing
@@ -153,7 +158,7 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
 
         // Module 27: ModelPart.Vertex Vector3f deduplication (must precede general model.* branch)
         if (relative.equals("model.ModelPartVertexMixin")) {
-            return recordAndReturn("M27", AtmMemOptConfig.getEarlyBoolean("enableModelVertexDedup", true));
+            return recordAndReturn("M27", AtmMemOptConfig.getEarlyBoolean("enableModelVertexDedup", false));
         }
 
         // Module 15: BakedQuad vertex int[] deduplication

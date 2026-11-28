@@ -17,7 +17,8 @@ import java.util.concurrent.atomic.LongAdder;
  *
  * Safety guarantees:
  * - Client-only (JEI does not run on dedicated servers).
- * - Plain items are keyed by static BuiltInRegistries.ITEM Holder<Item> (identity-unique).
+ * - Plain items are keyed only by the single built-in registry Holder<Item> returned by
+ *   ItemLike#asItem().builtInRegistryHolder(); this path is not safe for cross-registry holders.
  * - Patched items are keyed by strict identity (==) on both Holder<Item> and DataComponentPatch,
  *   using WeakReference<DataComponentPatch> in the key so stale patches are never strongly retained
  *   and cross-registry-set collisions are impossible.
@@ -35,7 +36,6 @@ public final class JeiTypedItemStackOptHelper {
     private static final LongAdder CAP_REJECTIONS = new LongAdder();
     private static final LongAdder EVICTIONS = new LongAdder();
 
-    private static final int PLAIN_CACHE_MAX_ENTRIES = 65536;
     private static volatile int cachedMaxEntries = 131072;
     private static volatile boolean configLoaded = false;
 
@@ -54,7 +54,7 @@ public final class JeiTypedItemStackOptHelper {
                 EVICTIONS.add(PATCHED_CACHE.size());
                 PATCHED_CACHE.clear();
             }
-            if (PLAIN_CACHE.size() > PLAIN_CACHE_MAX_ENTRIES) {
+            if (PLAIN_CACHE.size() > cachedMaxEntries) {
                 EVICTIONS.add(PLAIN_CACHE.size());
                 PLAIN_CACHE.clear();
             }
@@ -92,7 +92,8 @@ public final class JeiTypedItemStackOptHelper {
             }
         }
 
-        int plainCap = Math.min(PLAIN_CACHE_MAX_ENTRIES, maxEntries);
+        // The configured cap applies per cache (plain and patched), not to their sum.
+        int plainCap = maxEntries;
         if (PLAIN_CACHE.size() >= plainCap) {
             CAP_REJECTIONS.increment();
             return instance;
@@ -202,7 +203,9 @@ public final class JeiTypedItemStackOptHelper {
             if (ref instanceof KeyedPlainRef plainRef) {
                 PLAIN_CACHE.remove(plainRef.key, plainRef);
             } else if (ref instanceof KeyedPatchedRef patchedRef) {
-                PATCHED_CACHE.remove(patchedRef, patchedRef);
+                // Remove by value identity: equals() can match a live replacement ref that
+                // compute() inserted for the same holder+patch after this ref went stale.
+                PATCHED_CACHE.entrySet().removeIf(entry -> entry.getValue() == patchedRef);
             }
         }
     }

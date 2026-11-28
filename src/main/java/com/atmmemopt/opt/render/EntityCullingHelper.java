@@ -198,6 +198,17 @@ public final class EntityCullingHelper {
         return BLOB_SHADOWS_CULLED.sum();
     }
 
+    /**
+     * Nameplate culling keeps its historical 32-block radius by default, but honours a
+     * tighter general entityCullingDistance. A non-positive general distance is not a
+     * valid spec value (min 16), so it falls back to 32 rather than culling everything.
+     */
+    public static double getNameTagMaxDistSq() {
+        ensureConfigLoaded();
+        double limit = cachedGeneralDist > 0 ? Math.min(32.0D, (double) cachedGeneralDist) : 32.0D;
+        return limit * limit;
+    }
+
     public static void recordNameTagCulled() {
         NAME_TAGS_CULLED.increment();
     }

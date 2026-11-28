@@ -57,6 +57,7 @@ public final class AtmMemOptConfig {
     public static final ModConfigSpec.IntValue PARTICLE_CULLING_DISTANCE;
     public static final ModConfigSpec.BooleanValue UNFOCUSED_SKIP_PARTICLES;
     public static final ModConfigSpec.BooleanValue ENABLE_ENTITY_DISTANCE_CULLING;
+    public static final ModConfigSpec.BooleanValue ENABLE_NAMEPLATE_CULLING;
     public static final ModConfigSpec.IntValue ENTITY_CULLING_DISTANCE;
     public static final ModConfigSpec.IntValue ITEM_ENTITY_CULLING_DISTANCE;
     public static final ModConfigSpec.IntValue XP_ORB_CULLING_DISTANCE;
@@ -164,7 +165,7 @@ public final class AtmMemOptConfig {
                 .define("enableVoxelShapeOpt", true);
 
         VOXEL_SHAPE_MAX_CACHE_ENTRIES = builder
-                .comment("Module 7: Maximum entries in VoxelShape intern cache to avoid CHM/key bloat from rare shapes (0 disables VoxelShape body caching while keeping DoubleArrayList deduplication).")
+                .comment("Module 7: Maximum entries in VoxelShape intern cache to avoid CHM/key bloat from rare shapes (0 disables VoxelShape body caching while keeping DoubleArrayList deduplication). Raised from 32768 to 65536 in 8a7eea9.")
                 .defineInRange("voxelShapeMaxCacheEntries", 65536, 0, 262144);
 
         VOXEL_SHAPE_COORD_LIST_MAX_LENGTH = builder
@@ -172,7 +173,7 @@ public final class AtmMemOptConfig {
                 .defineInRange("voxelShapeCoordListMaxLength", 4096, 2, 262144);
 
         VOXEL_SHAPE_DOUBLE_LIST_MAX_ENTRIES = builder
-                .comment("Module 7: Maximum entries in the strong DoubleArrayList coordinate cache (formerly a hard-coded 16384). This cache is also cleared on purge/reload.")
+                .comment("Module 7: Maximum entries in the strong DoubleArrayList coordinate cache (formerly a hard-coded 16384; raised to 32768 in 8a7eea9). This cache is also cleared on purge/reload.")
                 .defineInRange("voxelShapeDoubleListMaxEntries", 32768, 0, 262144);
 
         DISCRETE_SHAPE_MAX_CACHE_ENTRIES = builder
@@ -263,6 +264,10 @@ public final class AtmMemOptConfig {
         ENABLE_ENTITY_DISTANCE_CULLING = builder
                 .comment("Module 9d: Distance-cull non-whitelisted entities in EntityRenderDispatcher#shouldRender.")
                 .define("enableEntityDistanceCulling", true);
+
+        ENABLE_NAMEPLATE_CULLING = builder
+                .comment("Module 9d: Independently cull distant non-player nameplates (default 32 blocks, tightened when entityCullingDistance is smaller). Requires restart (mixin toggle read at startup).")
+                .define("enableNameplateCulling", true);
 
         ENTITY_CULLING_DISTANCE = builder
                 .comment("Module 9d: Maximum render distance (in blocks) for general non-whitelisted entities.")
@@ -429,8 +434,8 @@ public final class AtmMemOptConfig {
                 .define("enableModelBakeryCleanup", false);
 
         ENABLE_MODEL_VERTEX_DEDUP = builder
-                .comment("Module 27: Deduplicate effectively-immutable Vector3f positions created in ModelPart.Vertex within a bounded weak cache. Requires restart (mixin toggle read at startup).")
-                .define("enableModelVertexDedup", true);
+                .comment("Module 27 (default OFF): Deduplicate Vector3f positions created in ModelPart.Vertex within a bounded weak cache. OFF by default because the shared Vector3f is mutable: custom model loaders / animation code that calls pos.set()/add()/mul() can silently corrupt every model using the same cached position. Enable only if all model code treats positions as immutable. Requires restart (mixin toggle read at startup).")
+                .define("enableModelVertexDedup", false);
 
         MODEL_VERTEX_MAX_CACHE_ENTRIES = builder
                 .comment("Module 27: Maximum entries in the ModelPart.Vertex Vector3f weak intern cache (0 disables caching). Applied on config reload.")
@@ -441,7 +446,7 @@ public final class AtmMemOptConfig {
                 .define("enableJeiTypedItemStackDedup", true);
 
         JEI_TYPED_ITEM_STACK_MAX_CACHE_ENTRIES = builder
-                .comment("Module 28 (Client, JEI): Maximum entries in the JEI patched NormalizedTypedItemStack weak intern cache (plain items have a separate 65536 cap; 0 disables caching). Applied on config reload.")
+                .comment("Module 28 (Client, JEI): Maximum entries in EACH of the JEI TypedItemStack weak intern caches (plain items and patched NormalizedTypedItemStack); 0 disables caching. Applied on config reload.")
                 .defineInRange("jeiTypedItemStackMaxCacheEntries", 131072, 0, 524288);
 
         ENABLE_KUBEJS_SKIP_LOG_OPT = builder

@@ -16,7 +16,9 @@ public class JeiTypedItemStackMixin {
     @Inject(
             method = "create(Lnet/minecraft/world/level/ItemLike;)Lmezz/jei/api/ingredients/ITypedIngredient;",
             at = @At("RETURN"),
-            cancellable = true
+            cancellable = true,
+            // Third-party internal: degrade to no dedup on JEI signature changes.
+            require = 0
     )
     private static void atmmemopt$internPlainItem(ItemLike itemLike, CallbackInfoReturnable<Object> cir) {
         if (itemLike != null) {

@@ -29,7 +29,9 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
+import net.neoforged.api.distmarker.Dist;
 import net.neoforged.fml.ModList;
+import net.neoforged.fml.loading.FMLEnvironment;
 
 import java.util.List;
 
@@ -297,6 +299,10 @@ public final class AtmMemOptCommands {
         int m22Cleared = StyleOptHelper.clearCache();
         int m27Cleared = ModelVertexOptHelper.clearCache();
         int m28Cleared = JeiTypedItemStackOptHelper.clearCache();
+        // JEI helpers are client-only; mirror AtmMemOpt's Dist guard for the fuel cache.
+        if (FMLEnvironment.dist == Dist.CLIENT) {
+            JeiFuelRecipeCacheHelper.clearCache();
+        }
 
         Component msg = Component.literal(String.format(
                 "[AtmMemOpt] Purged caches: M3=%d, M4=%d, M6=%d, M7=%d, M10=%d, M12=%d, M13=%d, M15=%d, M16=%d, M22=%d, M27=%d, M28=%d",

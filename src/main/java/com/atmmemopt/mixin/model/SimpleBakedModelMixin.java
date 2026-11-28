@@ -58,6 +58,30 @@ public class SimpleBakedModelMixin {
         }
     }
 
+    /** Vanilla 1.21.1 8-arg constructor (the 9-arg one above is NeoForge's). */
+    @Inject(
+            method = "<init>(Ljava/util/List;Ljava/util/Map;ZZZLnet/minecraft/client/renderer/texture/TextureAtlasSprite;Lnet/minecraft/client/renderer/block/model/ItemTransforms;Lnet/minecraft/client/renderer/block/model/ItemOverrides;)V",
+            at = @At("TAIL")
+    )
+    private void atmmemopt$dedupAndTrimVanillaModelQuads(
+            List<BakedQuad> unculledFaces,
+            Map<Direction, List<BakedQuad>> culledFaces,
+            boolean hasAmbientOcclusion,
+            boolean usesBlockLight,
+            boolean isGui3d,
+            TextureAtlasSprite particleIcon,
+            ItemTransforms transforms,
+            ItemOverrides overrides,
+            CallbackInfo ci
+    ) {
+        internAndTrimList(this.unculledFaces);
+        if (this.culledFaces != null) {
+            for (List<BakedQuad> faceList : this.culledFaces.values()) {
+                internAndTrimList(faceList);
+            }
+        }
+    }
+
     private static void internAndTrimList(List<BakedQuad> list) {
         if (!(list instanceof ArrayList<BakedQuad> arrayList)) {
             return;
