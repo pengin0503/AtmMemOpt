@@ -10,6 +10,7 @@
     "render.MinecraftFpsLimitMixin",
     "render.ParticleEngineMixin",
     "render.EntityRenderDispatcherMixin",
+    "render.EntityRendererNameTagMixin",
     "texture.SpriteContentsMixin",
     "model.BakedQuadAccessor",
     "model.FaceBakeryMixin",
@@ -47,6 +48,7 @@
     "shapes.VoxelShapeAccessor",
     "startup.JeiStuffLootRecipesMixin",
     "startup.SimpleReloadInstanceMixin",
+    "startup.KubeJsRecipeLogMixin",
     "patch.DataComponentPatchAccessor",
     "patch.DataComponentPatchMixin",
     "patch.DataComponentPatchBuilderMixin",
@@ -61,6 +63,7 @@
     "tick.MobAiThrottleMixin",
     "tick.ItemEntityMergeMixin",
     "tick.ExperienceOrbMergeMixin",
+    "tick.HopperOptMixin",
     "text.StyleAccessor",
     "text.StyleMixin"
   ],

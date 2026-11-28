@@ -121,7 +121,8 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
         if (relative.equals("render.ParticleEngineMixin")) {
             return recordAndReturn("M9c", AtmMemOptConfig.getEarlyBoolean("enableParticleDistanceCulling", true));
         }
-        if (relative.equals("render.EntityRenderDispatcherMixin")) {
+        if (relative.equals("render.EntityRenderDispatcherMixin")
+                || relative.equals("render.EntityRendererNameTagMixin")) {
             return recordAndReturn("M9d", AtmMemOptConfig.getEarlyBoolean("enableEntityDistanceCulling", true));
         }
 
@@ -194,6 +195,17 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
         if (relative.equals("jei.JeiFuelRecipeCacheMixin")) {
             return recordAndReturn("M8a", isModPresent("jei")
                     && AtmMemOptConfig.getEarlyBoolean("enableJeiParallelFilter", true));
+        }
+
+        // Module 29 (World Load, KubeJS): RecipesKubeEvent#infoSkip log suppression
+        if (relative.equals("startup.KubeJsRecipeLogMixin")) {
+            return recordAndReturn("M29", isModPresent("kubejs")
+                    && AtmMemOptConfig.getEarlyBoolean("enableKubeJsSkipLogOpt", true));
+        }
+
+        // Module 30 (Server TPS): HopperBlockEntity solid-block entity scan skip
+        if (relative.equals("tick.HopperOptMixin")) {
+            return recordAndReturn("M30", AtmMemOptConfig.getEarlyBoolean("enableHopperOpt", true));
         }
 
         // Module 28 (Client, JEI): NormalizedTypedItem / NormalizedTypedItemStack deduplication

@@ -22,6 +22,7 @@ public final class EntityCullingHelper {
     private static final LongAdder CULLED_COUNT = new LongAdder();
     private static final LongAdder SHADOW_PASS_CULLED_COUNT = new LongAdder();
     private static final LongAdder BLOB_SHADOWS_CULLED = new LongAdder();
+    private static final LongAdder NAME_TAGS_CULLED = new LongAdder();
     private static final LongAdder RENDERED_COUNT = new LongAdder();
 
     private static volatile int cachedGeneralDist = 64;
@@ -195,6 +196,14 @@ public final class EntityCullingHelper {
 
     public static long getBlobShadowsCulledCount() {
         return BLOB_SHADOWS_CULLED.sum();
+    }
+
+    public static void recordNameTagCulled() {
+        NAME_TAGS_CULLED.increment();
+    }
+
+    public static long getNameTagsCulledCount() {
+        return NAME_TAGS_CULLED.sum();
     }
 
     private static void recordRendered(Class<?> type) {

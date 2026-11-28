@@ -96,6 +96,8 @@ public final class AtmMemOptConfig {
     public static final ModConfigSpec.IntValue MODEL_VERTEX_MAX_CACHE_ENTRIES;
     public static final ModConfigSpec.BooleanValue ENABLE_JEI_TYPED_ITEM_STACK_DEDUP;
     public static final ModConfigSpec.IntValue JEI_TYPED_ITEM_STACK_MAX_CACHE_ENTRIES;
+    public static final ModConfigSpec.BooleanValue ENABLE_KUBEJS_SKIP_LOG_OPT;
+    public static final ModConfigSpec.BooleanValue ENABLE_HOPPER_OPT;
 
     private static volatile Map<String, String> earlyValues;
 
@@ -441,6 +443,14 @@ public final class AtmMemOptConfig {
         JEI_TYPED_ITEM_STACK_MAX_CACHE_ENTRIES = builder
                 .comment("Module 28 (Client, JEI): Maximum entries in the JEI patched NormalizedTypedItemStack weak intern cache (plain items have a separate 65536 cap; 0 disables caching). Applied on config reload.")
                 .defineInRange("jeiTypedItemStackMaxCacheEntries", 131072, 0, 524288);
+
+        ENABLE_KUBEJS_SKIP_LOG_OPT = builder
+                .comment("Module 29 (World Load, KubeJS): Suppress KubeJS RecipesKubeEvent#infoSkip per-recipe log spam (11,000+ synchronous disk writes during datapack load). Requires restart (mixin toggle read at startup).")
+                .define("enableKubeJsSkipLogOpt", true);
+
+        ENABLE_HOPPER_OPT = builder
+                .comment("Module 30 (Server TPS): Skip HopperBlockEntity#getEntityContainer AABB entity scans when the target block is a full solid collision block. Requires restart (mixin toggle read at startup).")
+                .define("enableHopperOpt", true);
 
         builder.pop();
         SPEC = builder.build();

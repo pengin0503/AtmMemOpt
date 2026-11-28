@@ -14,9 +14,11 @@ import com.atmmemopt.opt.patch.DataComponentPatchOptHelper;
 import com.atmmemopt.opt.resloc.ResourceLocationOptHelper;
 import com.atmmemopt.opt.shapes.VoxelShapeOptHelper;
 import com.atmmemopt.opt.startup.JeiFilterOptHelper;
+import com.atmmemopt.opt.startup.KubeJsSkipLogHelper;
 import com.atmmemopt.opt.startup.ReloadProfiler;
 import com.atmmemopt.opt.tags.TagEntryOptHelper;
 import com.atmmemopt.opt.tick.EntityMergeOptHelper;
+import com.atmmemopt.opt.tick.HopperOptHelper;
 import com.atmmemopt.opt.tick.MobAiThrottleHelper;
 import com.atmmemopt.opt.text.StyleOptHelper;
 import com.mojang.brigadier.CommandDispatcher;
@@ -264,7 +266,7 @@ public final class AtmMemOptServerCommands {
         )).withStyle(ChatFormatting.GREEN));
 
         sendAndLog(source, logBuf, Component.literal(String.format(
-                "M20/21 (TPS Opt): mobAi=%s (dist=%d/%d, skipped=%d), merge=%s (item=%.1f/xp=%.1f, scans=%d/%d)",
+                "M20/21/30 (TPS Opt): mobAi=%s (dist=%d/%d, skipped=%d), merge=%s (item=%.1f/xp=%.1f, scans=%d/%d), hopper=%s (entityScansSkipped=%d)",
                 formatModuleState("M20", AtmMemOptConfig.ENABLE_MOB_AI_THROTTLING.get()),
                 MobAiThrottleHelper.getCachedNearDist(),
                 MobAiThrottleHelper.getCachedFarDist(),
@@ -273,7 +275,16 @@ public final class AtmMemOptServerCommands {
                 EntityMergeOptHelper.getCachedItemRadius(),
                 EntityMergeOptHelper.getCachedXpRadius(),
                 EntityMergeOptHelper.getItemScansExpanded(),
-                EntityMergeOptHelper.getXpScansExpanded()
+                EntityMergeOptHelper.getXpScansExpanded(),
+                formatModuleState("M30", AtmMemOptConfig.ENABLE_HOPPER_OPT.get()),
+                HopperOptHelper.getEntityScansSkipped()
+        )).withStyle(ChatFormatting.GREEN));
+
+        boolean m29Cfg = ModList.get().isLoaded("kubejs") && AtmMemOptConfig.ENABLE_KUBEJS_SKIP_LOG_OPT.get();
+        sendAndLog(source, logBuf, Component.literal(String.format(
+                "M29 (KubeJS SkipLog): %s | suppressed=%d",
+                formatModuleState("M29", m29Cfg),
+                KubeJsSkipLogHelper.getSuppressedCount()
         )).withStyle(ChatFormatting.GREEN));
 
         sendAndLog(source, logBuf, Component.literal(String.format(
