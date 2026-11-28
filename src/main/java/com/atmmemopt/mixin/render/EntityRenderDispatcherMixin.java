@@ -16,8 +16,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Mixin(EntityRenderDispatcher.class)
 public class EntityRenderDispatcherMixin {
     @Inject(method = "shouldRender", at = @At("HEAD"), cancellable = true)
-    private <E extends Entity> void atmmemopt$cullDistantEntity(
-            E entity,
+    private void atmmemopt$cullDistantEntity(
+            Entity entity,
             Frustum frustum,
             double camX,
             double camY,

@@ -359,4 +359,37 @@ class AtmMemOptHelpersTest {
         assertEquals("OFF", AtmMemOptServerCommands.formatModuleState("M1", false));
         assertEquals("OFF (on on restart)", AtmMemOptServerCommands.formatModuleState("M1", true));
     }
+
+    @Test
+    void testResourceLocationCapRejectionStillAllowsExistingHits() throws Exception {
+        ResourceLocationOptHelper.clearWeakCache();
+        Field maxField = ResourceLocationOptHelper.class.getDeclaredField("cachedMaxEntries");
+        Field loadedField = ResourceLocationOptHelper.class.getDeclaredField("configLoaded");
+        maxField.setAccessible(true);
+        loadedField.setAccessible(true);
+        int prevMax = (int) maxField.get(null);
+        boolean prevLoaded = (boolean) loadedField.get(null);
+        try {
+            maxField.set(null, 1);
+            loadedField.set(null, true);
+            long beforeRej = ResourceLocationOptHelper.getInstanceCapRejections();
+
+            ResourceLocation first = ResourceLocation.fromNamespaceAndPath("cap_mod", "first");
+            ResourceLocation firstDup = ResourceLocation.fromNamespaceAndPath("cap_mod", "first");
+            ResourceLocation second = ResourceLocation.fromNamespaceAndPath("cap_mod", "second");
+
+            assertSame(first, ResourceLocationOptHelper.intern(first));
+            // Existing entry must still hit even when cache is at cap
+            assertSame(first, ResourceLocationOptHelper.intern(firstDup));
+            assertEquals(beforeRej, ResourceLocationOptHelper.getInstanceCapRejections());
+
+            // New entry beyond cap is returned uncached and increments capRej
+            assertSame(second, ResourceLocationOptHelper.intern(second));
+            assertEquals(beforeRej + 1, ResourceLocationOptHelper.getInstanceCapRejections());
+        } finally {
+            maxField.set(null, prevMax);
+            loadedField.set(null, prevLoaded);
+            ResourceLocationOptHelper.clearWeakCache();
+        }
+    }
 }

@@ -86,8 +86,6 @@ public final class AtmMemOptConfig {
     public static final ModConfigSpec.DoubleValue XP_MERGE_RADIUS;
     public static final ModConfigSpec.BooleanValue ENABLE_PLAIN_STYLE_INTERNING;
     public static final ModConfigSpec.IntValue PLAIN_STYLE_MAX_CACHE_ENTRIES;
-    public static final ModConfigSpec.BooleanValue ENABLE_TAG_AND_RESOURCE_KEY_INTERNING;
-    public static final ModConfigSpec.IntValue TAG_KEY_MAX_CACHE_ENTRIES;
     public static final ModConfigSpec.BooleanValue ENABLE_FONT_NATIVE_IMAGE_RELEASE;
     public static final ModConfigSpec.BooleanValue ENABLE_RELOAD_ARTIFACT_AUDIT;
     public static final ModConfigSpec.BooleanValue ENABLE_MODEL_BAKERY_CLEANUP;
@@ -396,14 +394,6 @@ public final class AtmMemOptConfig {
         PLAIN_STYLE_MAX_CACHE_ENTRIES = builder
                 .comment("Module 22: Maximum entries in the plain Style weak intern cache (0 disables non-empty interning while keeping the Style.EMPTY fast path). Applied on config reload.")
                 .defineInRange("plainStyleMaxCacheEntries", 65536, 0, 262144);
-
-        ENABLE_TAG_AND_RESOURCE_KEY_INTERNING = builder
-                .comment("Module 23: Intern TagKey / ResourceKey instances from their static factories using canonical (registry, location) keys. Exact classes only; no dynamic-registry Holder objects are used as keys. Requires restart (mixin toggle read at startup).")
-                .define("enableTagAndResourceKeyInterning", true);
-
-        TAG_KEY_MAX_CACHE_ENTRIES = builder
-                .comment("Module 23: Maximum entries in EACH of the two weak intern caches (TagKey and ResourceKey); one cap is deliberately shared by both caches. Applied on config reload.")
-                .defineInRange("tagKeyMaxCacheEntries", 32768, 0, 262144);
 
         ENABLE_FONT_NATIVE_IMAGE_RELEASE = builder
                 .comment("Module 24: DIAGNOSTICS ONLY in this stage. Vanilla BitmapProvider retains and reuses each glyph NativeImage after upload (Glyph#upload and isColored), so no post-upload close() is performed even when this is true; counters only. Requires restart (mixin toggle read at startup).")

@@ -57,9 +57,7 @@
     "tick.ItemEntityMergeMixin",
     "tick.ExperienceOrbMergeMixin",
     "text.StyleAccessor",
-    "text.StyleMixin",
-    "keys.TagKeyMixin",
-    "keys.ResourceKeyMixin"
+    "text.StyleMixin"
   ],
   "package": "com.atmmemopt.mixin",
   "plugin": "com.atmmemopt.mixin.AtmMemOptMixinPlugin",

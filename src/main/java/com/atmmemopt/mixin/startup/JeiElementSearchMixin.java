@@ -227,9 +227,12 @@ public abstract class JeiElementSearchMixin {
          */
     }
 
-    @Inject(method = "add", at = @At("TAIL"), require = 0)
-    private <T> void atmmemopt$syncDeferredAdd(
-            IListElementInfo<T> info,
+    // Must inject at HEAD, not TAIL: JEI 19.70+ is compiled with R8 full mode, which reuses
+    // parameter local slots (local 0 `this` -> IListElement, local 2 -> Iterator) before return,
+    // causing a JVM VerifyError when Mixin loads those slots for a TAIL callback.
+    @Inject(method = "add", at = @At("HEAD"), require = 0)
+    private void atmmemopt$syncDeferredAdd(
+            IListElementInfo<?> info,
             IIngredientManager ingredientManager,
             CallbackInfo ci
     ) {
@@ -243,7 +246,9 @@ public abstract class JeiElementSearchMixin {
         }
     }
 
-    @Inject(method = "rebuildSearchIndexes", at = @At("TAIL"), require = 0)
+    // Must inject at HEAD for the same R8 reason: rebuildSearchIndexes overwrites local 1
+    // (`indexes`: Set -> Iterator at @6 astore_1) before return.
+    @Inject(method = "rebuildSearchIndexes", at = @At("HEAD"), require = 0)
     private void atmmemopt$clearDeferredOnExplicitRebuild(
             Set<ElementSearchIndex> indexes,
             Collection<IListElementInfo<?>> elements,

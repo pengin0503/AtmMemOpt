@@ -26,8 +26,8 @@ public abstract class BlockEntityRenderDispatcherMixin {
     public abstract <E extends BlockEntity> BlockEntityRenderer<E> getRenderer(E blockEntity);
 
     @Inject(method = "render", at = @At("HEAD"), cancellable = true)
-    private <E extends BlockEntity> void atmmemopt$cullDistantBlockEntity(
-            E blockEntity,
+    private void atmmemopt$cullDistantBlockEntity(
+            BlockEntity blockEntity,
             float partialTick,
             PoseStack poseStack,
             MultiBufferSource bufferSource,
@@ -36,7 +36,7 @@ public abstract class BlockEntityRenderDispatcherMixin {
         if (this.camera == null) {
             return;
         }
-        BlockEntityRenderer<E> renderer = this.getRenderer(blockEntity);
+        BlockEntityRenderer<BlockEntity> renderer = this.getRenderer(blockEntity);
         if (renderer == null || BerCullingHelper.shouldCull(blockEntity, renderer, this.camera)) {
             ci.cancel();
         }

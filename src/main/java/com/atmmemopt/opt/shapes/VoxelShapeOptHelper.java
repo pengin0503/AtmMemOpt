@@ -385,18 +385,12 @@ public final class VoxelShapeOptHelper {
         }
         drainDiscreteQueue();
 
-        // Cheapest guard first: no toLongArray()/DiscreteKey allocation when already at cap.
-        if (DISCRETE_CACHE.size() >= max) {
-            DISCRETE_CAP_REJECTIONS.increment();
-            return dvs;
-        }
-
         BitSetDiscreteVoxelShapeAccessor bsdAcc = (BitSetDiscreteVoxelShapeAccessor) (Object) bsd;
         BitSet storage = bsdAcc.atmmemopt$getStorage();
         int probe = discreteProbe(bsd, bsdAcc, storage);
 
-        // Allocation-free probe: compare bounds and the existing BitSet directly, so a hit
-        // never needs storage.toLongArray() plus a new DiscreteKey.
+        // Allocation-free probe BEFORE cap check: even when the cache is full, existing
+        // hot shapes must still hit without allocating storage.toLongArray() / DiscreteKey.
         KeyedDiscreteRef probeRef = DISCRETE_PROBE_CACHE.get(probe);
         if (probeRef != null) {
             BitSetDiscreteVoxelShape cached = probeRef.get();
@@ -407,6 +401,12 @@ public final class VoxelShapeOptHelper {
                 }
                 return cached;
             }
+        }
+
+        // Only reject on miss when already at cap, avoiding toLongArray()/DiscreteKey allocation.
+        if (DISCRETE_CACHE.size() >= max) {
+            DISCRETE_CAP_REJECTIONS.increment();
+            return dvs;
         }
 
         long[] words = storage != null ? storage.toLongArray() : new long[0];

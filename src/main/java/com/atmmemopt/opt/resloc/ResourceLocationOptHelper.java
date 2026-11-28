@@ -20,6 +20,7 @@ public final class ResourceLocationOptHelper {
 
     private static final LongAdder NAMESPACE_HITS = new LongAdder();
     private static final LongAdder INSTANCE_HITS = new LongAdder();
+    private static final LongAdder INSTANCE_CAP_REJECTIONS = new LongAdder();
     private static final LongAdder INSTANCE_EVICTIONS = new LongAdder();
     private static final LongAdder NAMESPACE_EVICTIONS = new LongAdder();
 
@@ -137,6 +138,7 @@ public final class ResourceLocationOptHelper {
         }
 
         if (CACHE.size() >= maxEntries) {
+            INSTANCE_CAP_REJECTIONS.increment();
             return rl;
         }
 
@@ -154,6 +156,7 @@ public final class ResourceLocationOptHelper {
                 }
             }
             if (CACHE.size() >= maxEntries) {
+                INSTANCE_CAP_REJECTIONS.increment();
                 resultHolder[0] = rl;
                 return null;
             }
@@ -187,6 +190,10 @@ public final class ResourceLocationOptHelper {
 
     public static long getInstanceHits() {
         return INSTANCE_HITS.sum();
+    }
+
+    public static long getInstanceCapRejections() {
+        return INSTANCE_CAP_REJECTIONS.sum();
     }
 
     public static int getCacheSize() {

@@ -8,7 +8,6 @@ import com.atmmemopt.opt.climate.ClimateParameterOptHelper;
 import com.atmmemopt.opt.components.PatchedMapOptStats;
 import com.atmmemopt.opt.enchant.ItemEnchantmentsOptHelper;
 import com.atmmemopt.opt.irons.SpellContainerOptHelper;
-import com.atmmemopt.opt.keys.KeyInternOptHelper;
 import com.atmmemopt.opt.model.ModelBakeryAuditHelper;
 import com.atmmemopt.opt.owo.OwoDerivedOptHelper;
 import com.atmmemopt.opt.patch.DataComponentPatchOptHelper;
@@ -230,12 +229,13 @@ public final class AtmMemOptServerCommands {
         )).withStyle(ChatFormatting.GREEN));
 
         sendAndLog(source, logBuf, Component.literal(String.format(
-                "M12 (ResourceLocation): %s | nsHits=%d, instHits=%d, cacheSize=%d/%d, namespaceSize=%d/%d, instEvicted=%d, nsEvicted=%d",
+                "M12 (ResourceLocation): %s | nsHits=%d, instHits=%d, cacheSize=%d/%d, capRej=%d, namespaceSize=%d/%d, instEvicted=%d, nsEvicted=%d",
                 formatModuleState("M12", AtmMemOptConfig.ENABLE_RESOURCE_LOCATION_OPT.get()),
                 ResourceLocationOptHelper.getNamespaceHits(),
                 ResourceLocationOptHelper.getInstanceHits(),
                 ResourceLocationOptHelper.getCacheSize(),
                 ResourceLocationOptHelper.getCachedMaxEntries(),
+                ResourceLocationOptHelper.getInstanceCapRejections(),
                 ResourceLocationOptHelper.getNamespaceCacheSize(),
                 ResourceLocationOptHelper.getCachedMaxNamespaceEntries(),
                 ResourceLocationOptHelper.getInstanceEvictions(),
@@ -284,18 +284,6 @@ public final class AtmMemOptServerCommands {
                 StyleOptHelper.getCacheSize(),
                 StyleOptHelper.getCachedMaxEntries(),
                 StyleOptHelper.getEvictions()
-        )).withStyle(ChatFormatting.GREEN));
-
-        sendAndLog(source, logBuf, Component.literal(String.format(
-                "M23 (TagKey/ResourceKey): %s | tagHits=%d, keyHits=%d, tagCache=%d/%d, keyCache=%d/%d, evicted=%d (shared cap)",
-                formatModuleState("M23", AtmMemOptConfig.ENABLE_TAG_AND_RESOURCE_KEY_INTERNING.get()),
-                KeyInternOptHelper.getTagHits(),
-                KeyInternOptHelper.getResourceKeyHits(),
-                KeyInternOptHelper.getTagCacheSize(),
-                KeyInternOptHelper.getCachedMaxEntries(),
-                KeyInternOptHelper.getResourceKeyCacheSize(),
-                KeyInternOptHelper.getCachedMaxEntries(),
-                KeyInternOptHelper.getEvictions()
         )).withStyle(ChatFormatting.GREEN));
 
         StringBuilder growthTop = new StringBuilder();
@@ -358,12 +346,11 @@ public final class AtmMemOptServerCommands {
         int m13Cleared = ClimateParameterOptHelper.clearCache();
         int m16Cleared = TagEntryOptHelper.clearCache();
         int m22Cleared = StyleOptHelper.clearCache();
-        int m23Cleared = KeyInternOptHelper.clearCache();
 
         Component msg = Component.literal(String.format(
-                "[AtmMemOpt] Purged server caches: M3=%d, M6=%d, M7=%d, M10=%d, M12=%d, M13=%d, M16=%d, M22=%d, M23=%d",
+                "[AtmMemOpt] Purged server caches: M3=%d, M6=%d, M7=%d, M10=%d, M12=%d, M13=%d, M16=%d, M22=%d",
                 m3Cleared, m6Cleared, m7Cleared, m10Cleared, m12Cleared, m13Cleared, m16Cleared,
-                m22Cleared, m23Cleared
+                m22Cleared
         )).withStyle(ChatFormatting.GREEN);
         source.sendSuccess(() -> msg, false);
         AtmMemOpt.LOGGER.info("{}", msg.getString());

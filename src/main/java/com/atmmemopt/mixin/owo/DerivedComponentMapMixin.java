@@ -78,7 +78,7 @@ public class DerivedComponentMapMixin {
     }
 
     @Inject(method = "get", at = @At("HEAD"), cancellable = true)
-    private <T> void atmmemopt$getFallback(DataComponentType<? extends T> type, CallbackInfoReturnable<T> cir) {
+    private void atmmemopt$getFallback(DataComponentType<?> type, CallbackInfoReturnable<Object> cir) {
         if (this.delegate == null) {
             cir.setReturnValue(this.base.get(type));
         }

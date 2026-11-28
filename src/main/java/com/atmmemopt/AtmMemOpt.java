@@ -8,7 +8,6 @@ import com.atmmemopt.opt.climate.ClimateParameterOptHelper;
 import com.atmmemopt.opt.enchant.ItemEnchantmentsOptHelper;
 import com.atmmemopt.opt.font.FontNativeImageHelper;
 import com.atmmemopt.opt.irons.SpellContainerOptHelper;
-import com.atmmemopt.opt.keys.KeyInternOptHelper;
 import com.atmmemopt.opt.model.BakedQuadOptHelper;
 import com.atmmemopt.opt.model.ModelBakeryAuditHelper;
 import com.atmmemopt.opt.patch.DataComponentPatchOptHelper;
@@ -65,8 +64,6 @@ public class AtmMemOpt {
             ItemEnchantmentsOptHelper.clearCache();
             DataComponentPatchOptHelper.clearCache();
             TagEntryOptHelper.clearCache();
-            // M23: registry keys are replaced on tag reload, so drop stale key pairs.
-            KeyInternOptHelper.clearCache();
         });
 
         if (FMLEnvironment.dist == Dist.CLIENT) {
@@ -82,7 +79,6 @@ public class AtmMemOpt {
         ClimateParameterOptHelper.clearCache();
         TagEntryOptHelper.clearCache();
         StyleOptHelper.clearCache();
-        KeyInternOptHelper.clearCache();
         // Strong Class keys in the render diag maps must not survive logout/server stop.
         BerCullingHelper.clearClassStats();
         EntityCullingHelper.clearClassStats();
@@ -103,7 +99,6 @@ public class AtmMemOpt {
         TagEntryOptHelper.refreshConfig();
         ReloadProfiler.refreshConfig();
         StyleOptHelper.refreshConfig();
-        KeyInternOptHelper.refreshConfig();
         if (ModList.get().isLoaded("irons_spellbooks")) {
             IronsCacheBridge.refreshConfig();
         }
@@ -138,7 +133,6 @@ public class AtmMemOpt {
                     event.registerReloadListener((ResourceManagerReloadListener) resourceManager -> {
                         int cleared = BakedQuadOptHelper.clearCache();
                         StyleOptHelper.clearCache();
-                        KeyInternOptHelper.clearCache();
                         if (cleared > 0) {
                             LOGGER.debug("[AtmMemOpt] Cleared {} BakedQuad cache entries on resource reload.", cleared);
                         }

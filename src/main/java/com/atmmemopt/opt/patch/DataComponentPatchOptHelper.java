@@ -4,12 +4,19 @@ import com.atmmemopt.config.AtmMemOptConfig;
 import com.atmmemopt.mixin.patch.DataComponentPatchAccessor;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectMaps;
+import net.minecraft.core.Holder;
 import net.minecraft.core.component.DataComponentPatch;
 import net.minecraft.core.component.DataComponentType;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.Unit;
+import net.minecraft.world.item.component.CustomModelData;
+import net.minecraft.world.item.component.DyedItemColor;
+import net.minecraft.world.item.component.Unbreakable;
+import net.minecraft.world.item.enchantment.ItemEnchantments;
 
 import java.lang.ref.Reference;
 import java.lang.ref.ReferenceQueue;
@@ -18,6 +25,7 @@ import java.util.Collection;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.LongAdder;
 
@@ -128,6 +136,57 @@ public final class DataComponentPatchOptHelper {
         return UNKNOWN_HEAVY_BYTES;
     }
 
+    private static final int MODE_UNSAFE = 0;
+    private static final int MODE_VALUE = 1;
+    private static final int MODE_IDENTITY = 2;
+
+    /**
+     * Classifies a component value for safe cross-side interning in singleplayer / integrated server.
+     *
+     * NeoForge 1.21.1 patches Holder.Reference#equals/hashCode to compare only by ResourceKey,
+     * ignoring HolderOwner. In singleplayer, Client and IntegratedServer have distinct RegistryAccess
+     * sets with distinct Holder.Reference instances that compare equal via .equals()!
+     * Sharing a DataComponentPatch containing a Client Holder.Reference with the Server (or vice versa)
+     * crashes both network encoding ("Can't find id for 'Reference{...}'") and NBT saving
+     * ("Element Reference{...} is not valid in current registry set").
+     *
+     * Therefore:
+     * - MODE_VALUE: strictly allowlisted Holder-free immutable value types (safe for Objects.equals).
+     * - MODE_IDENTITY: Holder<?> and ItemEnchantments (already identity-interned per registry set by M6),
+     *   compared strictly by == / System.identityHashCode so Client and Server holders never collide.
+     * - MODE_UNSAFE: all other vanilla/modded types (e.g. JewelryData, PotionContents, ArmorTrim,
+     *   ItemAttributeModifiers, arbitrary modded records) that may wrap dynamic-registry Holders
+     *   or mutable state; these patches are skipped and never interned.
+     */
+    static int classifyValue(Optional<?> optional) {
+        if (optional == null || optional.isEmpty()) {
+            return MODE_VALUE;
+        }
+        Object v = optional.get();
+        if (v instanceof Integer
+                || v instanceof Long
+                || v instanceof Float
+                || v instanceof Double
+                || v instanceof Short
+                || v instanceof Byte
+                || v instanceof Boolean
+                || v instanceof Character
+                || v instanceof String
+                || v instanceof UUID
+                || v instanceof Enum<?>
+                || v instanceof Unit
+                || v instanceof ResourceLocation
+                || v instanceof CustomModelData
+                || v instanceof Unbreakable
+                || v instanceof DyedItemColor) {
+            return MODE_VALUE;
+        }
+        if (v instanceof ItemEnchantments || v instanceof Holder<?>) {
+            return MODE_IDENTITY;
+        }
+        return MODE_UNSAFE;
+    }
+
     private static boolean isHeavyOrUniqueComponent(DataComponentType<?> type) {
         return type == DataComponents.CUSTOM_DATA
                 || type == DataComponents.CONTAINER
@@ -190,10 +249,18 @@ public final class DataComponentPatchOptHelper {
                 if (isHeavyOrUniqueComponent(only.getKey())) {
                     return patch;
                 }
-                key = new SinglePatchKey(only.getKey(), only.getValue());
+                int mode = classifyValue(only.getValue());
+                if (mode == MODE_UNSAFE) {
+                    return patch;
+                }
+                Object raw = only.getValue() != null ? only.getValue().orElse(null) : null;
+                key = new SinglePatchKey(only.getKey(), raw, mode == MODE_IDENTITY);
             } else {
                 for (Reference2ObjectMap.Entry<DataComponentType<?>, Optional<?>> entry : Reference2ObjectMaps.fastIterable(map)) {
                     if (isHeavyOrUniqueComponent(entry.getKey())) {
+                        return patch;
+                    }
+                    if (classifyValue(entry.getValue()) == MODE_UNSAFE) {
                         return patch;
                     }
                 }
@@ -325,17 +392,22 @@ public final class DataComponentPatchOptHelper {
     }
 
     /**
-     * Zero-array fast-path key for 1-entry patches (e.g. damage, enchantments, custom_name, removals).
+     * Zero-array fast-path key for 1-entry patches (e.g. damage, enchantments, removals).
+     * Identity-mode entries (Holder, ItemEnchantments) compare strictly by == so Client and
+     * Server dynamic-registry Holder.Reference instances never collide.
      */
     private static final class SinglePatchKey {
         final DataComponentType<?> type;
-        final Optional<?> value;
+        final Object value;
+        final boolean identity;
         final int hash;
 
-        SinglePatchKey(DataComponentType<?> type, Optional<?> value) {
+        SinglePatchKey(DataComponentType<?> type, Object value, boolean identity) {
             this.type = type;
             this.value = value;
-            this.hash = System.identityHashCode(type) * 31 + Objects.hashCode(value);
+            this.identity = identity;
+            int valHash = identity ? System.identityHashCode(value) : Objects.hashCode(value);
+            this.hash = System.identityHashCode(type) * 31 + valHash;
         }
 
         @Override
@@ -347,9 +419,10 @@ public final class DataComponentPatchOptHelper {
         public boolean equals(Object obj) {
             if (this == obj) return true;
             if (!(obj instanceof SinglePatchKey other)) return false;
-            return this.hash == other.hash
-                    && this.type == other.type
-                    && Objects.equals(this.value, other.value);
+            if (this.hash != other.hash || this.type != other.type || this.identity != other.identity) {
+                return false;
+            }
+            return this.identity ? (this.value == other.value) : Objects.equals(this.value, other.value);
         }
     }
 
@@ -358,29 +431,36 @@ public final class DataComponentPatchOptHelper {
      */
     private static final class MultiPatchKey {
         final DataComponentType<?>[] types;
-        final Optional<?>[] values;
+        final Object[] values;
+        final boolean[] identities;
         final int hash;
 
-        private MultiPatchKey(DataComponentType<?>[] types, Optional<?>[] values, int hash) {
+        private MultiPatchKey(DataComponentType<?>[] types, Object[] values, boolean[] identities, int hash) {
             this.types = types;
             this.values = values;
+            this.identities = identities;
             this.hash = hash;
         }
 
         static MultiPatchKey from(Reference2ObjectMap<DataComponentType<?>, Optional<?>> map, int size) {
             DataComponentType<?>[] types = new DataComponentType<?>[size];
-            Optional<?>[] values = new Optional<?>[size];
+            Object[] values = new Object[size];
+            boolean[] identities = new boolean[size];
             int idx = 0;
             int orderIndependentHash = size;
             for (Reference2ObjectMap.Entry<DataComponentType<?>, Optional<?>> entry : Reference2ObjectMaps.fastIterable(map)) {
                 DataComponentType<?> t = entry.getKey();
-                Optional<?> v = entry.getValue();
+                Optional<?> opt = entry.getValue();
+                boolean idMode = classifyValue(opt) == MODE_IDENTITY;
+                Object raw = opt != null ? opt.orElse(null) : null;
                 types[idx] = t;
-                values[idx] = v;
+                values[idx] = raw;
+                identities[idx] = idMode;
                 idx++;
-                orderIndependentHash += System.identityHashCode(t) * 31 + Objects.hashCode(v);
+                int valHash = idMode ? System.identityHashCode(raw) : Objects.hashCode(raw);
+                orderIndependentHash += System.identityHashCode(t) * 31 + valHash;
             }
-            return new MultiPatchKey(types, values, orderIndependentHash);
+            return new MultiPatchKey(types, values, identities, orderIndependentHash);
         }
 
         @Override
@@ -398,11 +478,16 @@ public final class DataComponentPatchOptHelper {
             }
             for (int i = 0; i < len; i++) {
                 DataComponentType<?> targetType = this.types[i];
-                Optional<?> targetVal = this.values[i];
+                Object targetVal = this.values[i];
+                boolean targetId = this.identities[i];
                 boolean matched = false;
                 for (int j = 0; j < len; j++) {
                     if (other.types[j] == targetType) {
-                        matched = Objects.equals(targetVal, other.values[j]);
+                        if (targetId == other.identities[j]) {
+                            matched = targetId
+                                    ? (targetVal == other.values[j])
+                                    : Objects.equals(targetVal, other.values[j]);
+                        }
                         break;
                     }
                 }

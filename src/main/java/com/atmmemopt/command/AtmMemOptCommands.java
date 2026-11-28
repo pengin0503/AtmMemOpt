@@ -8,7 +8,6 @@ import com.atmmemopt.opt.climate.ClimateParameterOptHelper;
 import com.atmmemopt.opt.enchant.ItemEnchantmentsOptHelper;
 import com.atmmemopt.opt.font.FontNativeImageHelper;
 import com.atmmemopt.opt.iris.IrisCachePurger;
-import com.atmmemopt.opt.keys.KeyInternOptHelper;
 import com.atmmemopt.opt.model.BakedQuadOptHelper;
 import com.atmmemopt.opt.patch.DataComponentPatchOptHelper;
 import com.atmmemopt.opt.render.BerCullingHelper;
@@ -264,12 +263,11 @@ public final class AtmMemOptCommands {
         int m15Cleared = BakedQuadOptHelper.clearCache();
         int m16Cleared = TagEntryOptHelper.clearCache();
         int m22Cleared = StyleOptHelper.clearCache();
-        int m23Cleared = KeyInternOptHelper.clearCache();
 
         Component msg = Component.literal(String.format(
-                "[AtmMemOpt] Purged caches: M3=%d, M4=%d, M6=%d, M7=%d, M10=%d, M12=%d, M13=%d, M15=%d, M16=%d, M22=%d, M23=%d",
+                "[AtmMemOpt] Purged caches: M3=%d, M4=%d, M6=%d, M7=%d, M10=%d, M12=%d, M13=%d, M15=%d, M16=%d, M22=%d",
                 m3Cleared, m4Cleared, m6Cleared, m7Cleared, m10Cleared, m12Cleared, m13Cleared, m15Cleared, m16Cleared,
-                m22Cleared, m23Cleared
+                m22Cleared
         )).withStyle(ChatFormatting.GREEN);
         source.sendSuccess(() -> msg, false);
         AtmMemOpt.LOGGER.info("{}", msg.getString());

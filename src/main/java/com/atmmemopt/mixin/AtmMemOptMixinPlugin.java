@@ -175,11 +175,6 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
             return recordAndReturn("M22", AtmMemOptConfig.getEarlyBoolean("enablePlainStyleInterning", true));
         }
 
-        // Module 23: TagKey / ResourceKey interning
-        if (relative.startsWith("keys.")) {
-            return recordAndReturn("M23", AtmMemOptConfig.getEarlyBoolean("enableTagAndResourceKeyInterning", true));
-        }
-
         // Module 24: font glyph NativeImage diagnostics (default OFF; no release hook)
         if (relative.startsWith("font.")) {
             return recordAndReturn("M24", AtmMemOptConfig.getEarlyBoolean("enableFontNativeImageRelease", false));
