@@ -70,5 +70,29 @@ class DataComponentPatchOptHelperTest {
         Object valKey2 = ctor.newInstance(null, Integer.valueOf(1000), false);
         assertEquals(valKey1, valKey2);
         assertEquals(valKey1.hashCode(), valKey2.hashCode());
+
+        // Zero-alloc LookupSinglePatchKey must match SinglePatchKey symmetrically
+        Class<?> lookupClass = Class.forName("com.atmmemopt.opt.patch.DataComponentPatchOptHelper$LookupSinglePatchKey");
+        Constructor<?> lookupCtor = lookupClass.getDeclaredConstructor();
+        lookupCtor.setAccessible(true);
+        Object lookup = lookupCtor.newInstance();
+        java.lang.reflect.Method setMethod = lookupClass.getDeclaredMethod(
+                "set",
+                net.minecraft.core.component.DataComponentType.class,
+                Object.class,
+                boolean.class,
+                int.class
+        );
+        setMethod.setAccessible(true);
+
+        setMethod.invoke(lookup, null, clientHolder, true, clientKey.hashCode());
+        assertEquals(lookup, clientKey);
+        assertEquals(clientKey, lookup);
+        assertNotEquals(lookup, serverKey);
+        assertNotEquals(serverKey, lookup);
+
+        setMethod.invoke(lookup, null, Integer.valueOf(1000), false, valKey1.hashCode());
+        assertEquals(lookup, valKey1);
+        assertEquals(valKey1, lookup);
     }
 }

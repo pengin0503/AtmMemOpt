@@ -15,10 +15,15 @@ import java.util.concurrent.atomic.LongAdder;
  * Climate.Parameter[] parameter-space arrays used in Climate.RTree nodes.
  */
 public final class ClimateParameterOptHelper {
-    private static final ConcurrentHashMap<ParamKey, KeyedParamRef> CACHE = new ConcurrentHashMap<>(2048);
+    private static final ConcurrentHashMap<ParamKeyView, KeyedParamRef> CACHE = new ConcurrentHashMap<>(2048);
     private static final ReferenceQueue<Climate.Parameter> QUEUE = new ReferenceQueue<>();
-    private static final ConcurrentHashMap<WeakParamArrayRef, WeakParamArrayRef> ARRAY_CACHE = new ConcurrentHashMap<>(4096);
+    private static final ConcurrentHashMap<ParamArrayKeyView, WeakParamArrayRef> ARRAY_CACHE = new ConcurrentHashMap<>(4096);
     private static final ReferenceQueue<Climate.Parameter[]> ARRAY_QUEUE = new ReferenceQueue<>();
+
+    private static final ThreadLocal<LookupParamKey> PARAM_LOOKUP =
+            ThreadLocal.withInitial(LookupParamKey::new);
+    private static final ThreadLocal<LookupParamArrayKey> ARRAY_LOOKUP =
+            ThreadLocal.withInitial(LookupParamArrayKey::new);
 
     private static final LongAdder INTERN_HITS = new LongAdder();
     private static final LongAdder ARRAY_HITS = new LongAdder();
@@ -32,6 +37,9 @@ public final class ClimateParameterOptHelper {
     }
 
     public static void refreshConfig() {
+        if (!AtmMemOptConfig.isSpecLoaded()) {
+            return;
+        }
         try {
             cachedMaxEntries = AtmMemOptConfig.CLIMATE_PARAMETER_MAX_CACHE_ENTRIES.get();
             cachedMaxArrayEntries = AtmMemOptConfig.CLIMATE_PARAMETER_ARRAY_MAX_CACHE_ENTRIES.get();
@@ -68,10 +76,19 @@ public final class ClimateParameterOptHelper {
         if (param == null) {
             return null;
         }
+        int maxEntries = getMaxEntries();
+        if (maxEntries <= 0) {
+            return param;
+        }
         drainQueue();
 
-        ParamKey key = new ParamKey(param.min(), param.max());
-        KeyedParamRef fastRef = CACHE.get(key);
+        long min = param.min();
+        long max = param.max();
+        int hash = 31 * Long.hashCode(min) + Long.hashCode(max);
+
+        LookupParamKey lookup = PARAM_LOOKUP.get();
+        lookup.set(min, max, hash);
+        KeyedParamRef fastRef = CACHE.get(lookup);
         if (fastRef != null) {
             Climate.Parameter cached = fastRef.get();
             if (cached != null) {
@@ -82,12 +99,13 @@ public final class ClimateParameterOptHelper {
             }
         }
 
-        if (CACHE.size() >= getMaxEntries()) {
+        if (CACHE.size() >= maxEntries) {
             return param;
         }
 
+        KeyedParamRef newRef = new KeyedParamRef(min, max, hash, param, QUEUE);
         final Climate.Parameter[] resultHolder = new Climate.Parameter[1];
-        CACHE.compute(key, (k, existingRef) -> {
+        CACHE.compute(newRef, (k, existingRef) -> {
             if (existingRef != null) {
                 Climate.Parameter cached = existingRef.get();
                 if (cached != null) {
@@ -98,18 +116,22 @@ public final class ClimateParameterOptHelper {
                     return existingRef;
                 }
             }
-            if (CACHE.size() >= getMaxEntries()) {
+            if (CACHE.size() >= maxEntries) {
                 resultHolder[0] = param;
                 return null;
             }
             resultHolder[0] = param;
-            return new KeyedParamRef(k, param, QUEUE);
+            return newRef;
         });
         return resultHolder[0];
     }
 
     public static Climate.Parameter[] internArray(Climate.Parameter[] space) {
         if (space == null || space.length == 0) {
+            return space;
+        }
+        int maxArrayEntries = getMaxArrayEntries();
+        if (maxArrayEntries <= 0) {
             return space;
         }
         drainArrayQueue();
@@ -119,8 +141,14 @@ public final class ClimateParameterOptHelper {
         }
 
         int hash = Arrays.hashCode(space);
-        WeakParamArrayRef lookup = new WeakParamArrayRef(space, hash, null);
-        WeakParamArrayRef fastRef = ARRAY_CACHE.get(lookup);
+        LookupParamArrayKey lookup = ARRAY_LOOKUP.get();
+        lookup.set(space, hash);
+        WeakParamArrayRef fastRef;
+        try {
+            fastRef = ARRAY_CACHE.get(lookup);
+        } finally {
+            lookup.clear();
+        }
         if (fastRef != null) {
             Climate.Parameter[] cached = fastRef.get();
             if (cached != null) {
@@ -131,7 +159,7 @@ public final class ClimateParameterOptHelper {
             }
         }
 
-        if (ARRAY_CACHE.size() >= getMaxArrayEntries()) {
+        if (ARRAY_CACHE.size() >= maxArrayEntries) {
             return space;
         }
 
@@ -148,7 +176,7 @@ public final class ClimateParameterOptHelper {
                     return existingRef;
                 }
             }
-            if (ARRAY_CACHE.size() >= getMaxArrayEntries()) {
+            if (ARRAY_CACHE.size() >= maxArrayEntries) {
                 resultHolder[0] = space;
                 return null;
             }
@@ -175,7 +203,7 @@ public final class ClimateParameterOptHelper {
         Reference<? extends Climate.Parameter> ref;
         while ((ref = QUEUE.poll()) != null) {
             KeyedParamRef keyed = (KeyedParamRef) ref;
-            CACHE.remove(keyed.key, keyed);
+            CACHE.remove(keyed, keyed);
         }
     }
 
@@ -217,28 +245,38 @@ public final class ClimateParameterOptHelper {
         return EVICTIONS.sum();
     }
 
-    private record ParamKey(long min, long max) {
+    private interface ParamKeyView {
+        long min();
+
+        long max();
+
+        int hash();
     }
 
-    private static final class KeyedParamRef extends WeakReference<Climate.Parameter> {
-        final ParamKey key;
+    private static final class LookupParamKey implements ParamKeyView {
+        private long min;
+        private long max;
+        private int hash;
 
-        KeyedParamRef(ParamKey key, Climate.Parameter referent, ReferenceQueue<Climate.Parameter> queue) {
-            super(referent, queue);
-            this.key = key;
-        }
-    }
-
-    /**
-     * Weak canonical key/value for Climate.Parameter[] arrays. Holds no strong reference
-     * so GC can reclaim unreferenced arrays and enqueue cache eviction.
-     */
-    private static final class WeakParamArrayRef extends WeakReference<Climate.Parameter[]> {
-        final int hash;
-
-        WeakParamArrayRef(Climate.Parameter[] referent, int hash, ReferenceQueue<Climate.Parameter[]> queue) {
-            super(referent, queue);
+        void set(long min, long max, int hash) {
+            this.min = min;
+            this.max = max;
             this.hash = hash;
+        }
+
+        @Override
+        public long min() {
+            return min;
+        }
+
+        @Override
+        public long max() {
+            return max;
+        }
+
+        @Override
+        public int hash() {
+            return hash;
         }
 
         @Override
@@ -249,10 +287,130 @@ public final class ClimateParameterOptHelper {
         @Override
         public boolean equals(Object obj) {
             if (this == obj) return true;
-            if (!(obj instanceof WeakParamArrayRef other)) return false;
-            if (this.hash != other.hash) return false;
+            if (!(obj instanceof ParamKeyView other)) return false;
+            return this.hash == other.hash() && this.min == other.min() && this.max == other.max();
+        }
+    }
+
+    private static final class KeyedParamRef extends WeakReference<Climate.Parameter> implements ParamKeyView {
+        final long min;
+        final long max;
+        final int hash;
+
+        KeyedParamRef(long min, long max, int hash, Climate.Parameter referent, ReferenceQueue<Climate.Parameter> queue) {
+            super(referent, queue);
+            this.min = min;
+            this.max = max;
+            this.hash = hash;
+        }
+
+        @Override
+        public long min() {
+            return min;
+        }
+
+        @Override
+        public long max() {
+            return max;
+        }
+
+        @Override
+        public int hash() {
+            return hash;
+        }
+
+        @Override
+        public int hashCode() {
+            return hash;
+        }
+
+        @Override
+        public boolean equals(Object obj) {
+            if (this == obj) return true;
+            if (!(obj instanceof ParamKeyView other)) return false;
+            return this.hash == other.hash() && this.min == other.min() && this.max == other.max();
+        }
+    }
+
+    private interface ParamArrayKeyView {
+        Climate.Parameter[] array();
+
+        int hash();
+    }
+
+    private static final class LookupParamArrayKey implements ParamArrayKeyView {
+        private Climate.Parameter[] array;
+        private int hash;
+
+        void set(Climate.Parameter[] array, int hash) {
+            this.array = array;
+            this.hash = hash;
+        }
+
+        void clear() {
+            this.array = null;
+        }
+
+        @Override
+        public Climate.Parameter[] array() {
+            return array;
+        }
+
+        @Override
+        public int hash() {
+            return hash;
+        }
+
+        @Override
+        public int hashCode() {
+            return hash;
+        }
+
+        @Override
+        public boolean equals(Object obj) {
+            if (this == obj) return true;
+            if (!(obj instanceof ParamArrayKeyView other)) return false;
+            if (this.hash != other.hash()) return false;
+            Climate.Parameter[] a = this.array;
+            Climate.Parameter[] b = other.array();
+            return a != null && b != null && (a == b || Arrays.equals(a, b));
+        }
+    }
+
+    /**
+     * Weak canonical key/value for Climate.Parameter[] arrays. Holds no strong reference
+     * so GC can reclaim unreferenced arrays and enqueue cache eviction.
+     */
+    private static final class WeakParamArrayRef extends WeakReference<Climate.Parameter[]> implements ParamArrayKeyView {
+        final int hash;
+
+        WeakParamArrayRef(Climate.Parameter[] referent, int hash, ReferenceQueue<Climate.Parameter[]> queue) {
+            super(referent, queue);
+            this.hash = hash;
+        }
+
+        @Override
+        public Climate.Parameter[] array() {
+            return this.get();
+        }
+
+        @Override
+        public int hash() {
+            return hash;
+        }
+
+        @Override
+        public int hashCode() {
+            return hash;
+        }
+
+        @Override
+        public boolean equals(Object obj) {
+            if (this == obj) return true;
+            if (!(obj instanceof ParamArrayKeyView other)) return false;
+            if (this.hash != other.hash()) return false;
             Climate.Parameter[] a = this.get();
-            Climate.Parameter[] b = other.get();
+            Climate.Parameter[] b = other.array();
             return a != null && b != null && (a == b || Arrays.equals(a, b));
         }
     }

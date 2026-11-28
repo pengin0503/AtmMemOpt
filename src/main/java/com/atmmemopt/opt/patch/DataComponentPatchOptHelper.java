@@ -50,6 +50,8 @@ public final class DataComponentPatchOptHelper {
 
     private static final ConcurrentHashMap<Object, KeyedPatchRef> CACHE = new ConcurrentHashMap<>();
     private static final ReferenceQueue<DataComponentPatch> QUEUE = new ReferenceQueue<>();
+    private static final ThreadLocal<LookupSinglePatchKey> SINGLE_LOOKUP =
+            ThreadLocal.withInitial(LookupSinglePatchKey::new);
 
     private static final LongAdder EMPTY_UNIFIED = new LongAdder();
     private static final LongAdder INTERN_HITS = new LongAdder();
@@ -269,7 +271,31 @@ public final class DataComponentPatchOptHelper {
                     return patch;
                 }
                 estimatedBytes = est > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) est;
-                key = new SinglePatchKey(type, raw, mode == MODE_IDENTITY);
+                boolean idMode = mode == MODE_IDENTITY;
+                int valHash = idMode ? System.identityHashCode(raw) : Objects.hashCode(raw);
+                int hash = System.identityHashCode(type) * 31 + valHash;
+
+                LookupSinglePatchKey lookup = SINGLE_LOOKUP.get();
+                lookup.set(type, raw, idMode, hash);
+                KeyedPatchRef fastRef;
+                try {
+                    fastRef = CACHE.get(lookup);
+                } finally {
+                    lookup.clear();
+                }
+                if (fastRef != null) {
+                    DataComponentPatch cached = fastRef.get();
+                    if (cached != null) {
+                        if (cached != patch) {
+                            INTERN_HITS.increment();
+                        }
+                        return cached;
+                    }
+                }
+                if (CACHE.size() >= maxEntries) {
+                    return patch;
+                }
+                key = new SinglePatchKey(type, raw, idMode, hash);
             } else {
                 // Single pass over map: validate safety, estimate bytes, and build MultiPatchKey.
                 DataComponentType<?>[] types = new DataComponentType<?>[size];
@@ -304,28 +330,27 @@ public final class DataComponentPatchOptHelper {
                 }
                 estimatedBytes = est > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) est;
                 key = new MultiPatchKey(types, values, identities, orderIndependentHash);
+
+                KeyedPatchRef fastRef = CACHE.get(key);
+                if (fastRef != null) {
+                    DataComponentPatch cached = fastRef.get();
+                    if (cached != null) {
+                        if (cached != patch) {
+                            INTERN_HITS.increment();
+                        }
+                        return cached;
+                    }
+                }
+                if (CACHE.size() >= maxEntries) {
+                    return patch;
+                }
             }
         } catch (Throwable ignored) {
-            // Defensive fallback if a modded component value throws in hashCode()/inspection
+            // Defensive fallback if a modded component value throws in hashCode()/equals()/inspection
             return patch;
         }
 
         try {
-            KeyedPatchRef fastRef = CACHE.get(key);
-            if (fastRef != null) {
-                DataComponentPatch cached = fastRef.get();
-                if (cached != null) {
-                    if (cached != patch) {
-                        INTERN_HITS.increment();
-                    }
-                    return cached;
-                }
-            }
-
-            if (CACHE.size() >= maxEntries) {
-                return patch;
-            }
-
             final DataComponentPatch[] resultHolder = new DataComponentPatch[1];
             CACHE.compute(key, (k, existingRef) -> {
                 if (existingRef != null) {
@@ -430,24 +455,52 @@ public final class DataComponentPatchOptHelper {
         }
     }
 
-    /**
-     * Zero-array fast-path key for 1-entry patches (e.g. damage, enchantments, removals).
-     * Identity-mode entries (Holder, ItemEnchantments) are stored as WeakReference and compared
-     * strictly by == so Client and Server dynamic-registry Holder.Reference instances never collide
-     * and stale Holders are never strongly retained by keys.
-     */
-    private static final class SinglePatchKey {
-        final DataComponentType<?> type;
-        final Object value; // WeakReference<Object> when identity == true
-        final boolean identity;
-        final int hash;
+    private interface SinglePatchKeyView {
+        DataComponentType<?> type();
 
-        SinglePatchKey(DataComponentType<?> type, Object value, boolean identity) {
+        Object value();
+
+        boolean identity();
+
+        int hash();
+    }
+
+    private static final class LookupSinglePatchKey implements SinglePatchKeyView {
+        private DataComponentType<?> type;
+        private Object value;
+        private boolean identity;
+        private int hash;
+
+        void set(DataComponentType<?> type, Object value, boolean identity, int hash) {
             this.type = type;
-            this.value = identity ? new WeakReference<>(value) : value;
+            this.value = value;
             this.identity = identity;
-            int valHash = identity ? System.identityHashCode(value) : Objects.hashCode(value);
-            this.hash = System.identityHashCode(type) * 31 + valHash;
+            this.hash = hash;
+        }
+
+        void clear() {
+            this.type = null;
+            this.value = null;
+        }
+
+        @Override
+        public DataComponentType<?> type() {
+            return type;
+        }
+
+        @Override
+        public Object value() {
+            return value;
+        }
+
+        @Override
+        public boolean identity() {
+            return identity;
+        }
+
+        @Override
+        public int hash() {
+            return hash;
         }
 
         @Override
@@ -458,15 +511,79 @@ public final class DataComponentPatchOptHelper {
         @Override
         public boolean equals(Object obj) {
             if (this == obj) return true;
-            if (!(obj instanceof SinglePatchKey other)) return false;
-            if (this.hash != other.hash || this.type != other.type || this.identity != other.identity) {
+            if (!(obj instanceof SinglePatchKeyView other)) return false;
+            if (this.hash != other.hash() || this.type != other.type() || this.identity != other.identity()) {
+                return false;
+            }
+            if (this.identity) {
+                return this.value != null && this.value == other.value();
+            }
+            return Objects.equals(this.value, other.value());
+        }
+    }
+
+    /**
+     * Zero-array fast-path key for 1-entry patches (e.g. damage, enchantments, removals).
+     * Identity-mode entries (Holder, ItemEnchantments) are stored as WeakReference and compared
+     * strictly by == so Client and Server dynamic-registry Holder.Reference instances never collide
+     * and stale Holders are never strongly retained by keys.
+     */
+    private static final class SinglePatchKey implements SinglePatchKeyView {
+        final DataComponentType<?> type;
+        final Object value; // WeakReference<Object> when identity == true
+        final boolean identity;
+        final int hash;
+
+        SinglePatchKey(DataComponentType<?> type, Object value, boolean identity) {
+            this(type, value, identity,
+                    System.identityHashCode(type) * 31
+                            + (identity ? System.identityHashCode(value) : Objects.hashCode(value)));
+        }
+
+        SinglePatchKey(DataComponentType<?> type, Object value, boolean identity, int hash) {
+            this.type = type;
+            this.value = identity ? new WeakReference<>(value) : value;
+            this.identity = identity;
+            this.hash = hash;
+        }
+
+        @Override
+        public DataComponentType<?> type() {
+            return type;
+        }
+
+        @Override
+        public Object value() {
+            return identity ? ((WeakReference<?>) value).get() : value;
+        }
+
+        @Override
+        public boolean identity() {
+            return identity;
+        }
+
+        @Override
+        public int hash() {
+            return hash;
+        }
+
+        @Override
+        public int hashCode() {
+            return hash;
+        }
+
+        @Override
+        public boolean equals(Object obj) {
+            if (this == obj) return true;
+            if (!(obj instanceof SinglePatchKeyView other)) return false;
+            if (this.hash != other.hash() || this.type != other.type() || this.identity != other.identity()) {
                 return false;
             }
             if (this.identity) {
                 Object a = ((WeakReference<?>) this.value).get();
-                return a != null && a == ((WeakReference<?>) other.value).get();
+                return a != null && a == other.value();
             }
-            return Objects.equals(this.value, other.value);
+            return Objects.equals(this.value, other.value());
         }
     }
 

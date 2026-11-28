@@ -3,6 +3,7 @@ package com.atmmemopt.opt.enchant;
 import com.atmmemopt.config.AtmMemOptConfig;
 import com.atmmemopt.mixin.enchant.ItemEnchantmentsAccessor;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
+import it.unimi.dsi.fastutil.objects.Object2IntMaps;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import net.minecraft.core.Holder;
 import net.minecraft.world.item.enchantment.Enchantment;
@@ -26,6 +27,8 @@ public final class ItemEnchantmentsOptHelper {
 
     private static final ConcurrentHashMap<Object, KeyedEnchantRef> CACHE = new ConcurrentHashMap<>();
     private static final ReferenceQueue<ItemEnchantments> QUEUE = new ReferenceQueue<>();
+    private static final ThreadLocal<LookupSingleEnchantKey> SINGLE_LOOKUP =
+            ThreadLocal.withInitial(LookupSingleEnchantKey::new);
 
     private static final LongAdder EMPTY_UNIFIED = new LongAdder();
     private static final LongAdder INTERN_HITS = new LongAdder();
@@ -103,25 +106,47 @@ public final class ItemEnchantmentsOptHelper {
 
         Object key;
         if (map.size() == 1) {
-            Object2IntMap.Entry<Holder<Enchantment>> only = map.object2IntEntrySet().iterator().next();
-            key = new SingleEnchantKey(showInTooltip, only.getKey(), only.getIntValue());
+            Object2IntMap.Entry<Holder<Enchantment>> only = Object2IntMaps.fastIterable(map).iterator().next();
+            Holder<Enchantment> holder = only.getKey();
+            int level = only.getIntValue();
+            int hash = (showInTooltip ? 1231 : 1237) + System.identityHashCode(holder) * 31 + level;
+
+            LookupSingleEnchantKey lookup = SINGLE_LOOKUP.get();
+            lookup.set(showInTooltip, holder, level, hash);
+            KeyedEnchantRef fastRef;
+            try {
+                fastRef = CACHE.get(lookup);
+            } finally {
+                lookup.clear();
+            }
+            if (fastRef != null) {
+                ItemEnchantments cached = fastRef.get();
+                if (cached != null) {
+                    if (cached != value) {
+                        INTERN_HITS.increment();
+                    }
+                    return cached;
+                }
+            }
+            if (CACHE.size() >= maxEntries) {
+                return value;
+            }
+            key = new SingleEnchantKey(showInTooltip, holder, level, hash);
         } else {
             key = MultiEnchantKey.from(map, showInTooltip);
-        }
-
-        KeyedEnchantRef fastRef = CACHE.get(key);
-        if (fastRef != null) {
-            ItemEnchantments cached = fastRef.get();
-            if (cached != null) {
-                if (cached != value) {
-                    INTERN_HITS.increment();
+            KeyedEnchantRef fastRef = CACHE.get(key);
+            if (fastRef != null) {
+                ItemEnchantments cached = fastRef.get();
+                if (cached != null) {
+                    if (cached != value) {
+                        INTERN_HITS.increment();
+                    }
+                    return cached;
                 }
-                return cached;
             }
-        }
-
-        if (CACHE.size() >= maxEntries) {
-            return value;
+            if (CACHE.size() >= maxEntries) {
+                return value;
+            }
         }
 
         final ItemEnchantments[] resultHolder = new ItemEnchantments[1];
@@ -198,20 +223,51 @@ public final class ItemEnchantmentsOptHelper {
         }
     }
 
-    /**
-     * Lightweight array-free key for the most common 1-enchantment case.
-     */
-    private static final class SingleEnchantKey {
-        final boolean showInTooltip;
-        final WeakReference<Holder<Enchantment>> holderRef;
-        final int level;
-        final int hash;
+    private interface SingleEnchantKeyView {
+        boolean showInTooltip();
 
-        SingleEnchantKey(boolean showInTooltip, Holder<Enchantment> holder, int level) {
+        Holder<Enchantment> holder();
+
+        int level();
+
+        int hash();
+    }
+
+    private static final class LookupSingleEnchantKey implements SingleEnchantKeyView {
+        private boolean showInTooltip;
+        private Holder<Enchantment> holder;
+        private int level;
+        private int hash;
+
+        void set(boolean showInTooltip, Holder<Enchantment> holder, int level, int hash) {
             this.showInTooltip = showInTooltip;
-            this.holderRef = new WeakReference<>(holder);
+            this.holder = holder;
             this.level = level;
-            this.hash = (showInTooltip ? 1231 : 1237) + System.identityHashCode(holder) * 31 + level;
+            this.hash = hash;
+        }
+
+        void clear() {
+            this.holder = null;
+        }
+
+        @Override
+        public boolean showInTooltip() {
+            return showInTooltip;
+        }
+
+        @Override
+        public Holder<Enchantment> holder() {
+            return holder;
+        }
+
+        @Override
+        public int level() {
+            return level;
+        }
+
+        @Override
+        public int hash() {
+            return hash;
         }
 
         @Override
@@ -222,14 +278,68 @@ public final class ItemEnchantmentsOptHelper {
         @Override
         public boolean equals(Object obj) {
             if (this == obj) return true;
-            if (!(obj instanceof SingleEnchantKey other)) return false;
-            if (this.hash != other.hash
-                    || this.showInTooltip != other.showInTooltip
-                    || this.level != other.level) {
+            if (!(obj instanceof SingleEnchantKeyView other)) return false;
+            if (this.hash != other.hash()
+                    || this.showInTooltip != other.showInTooltip()
+                    || this.level != other.level()) {
+                return false;
+            }
+            return this.holder != null && this.holder == other.holder();
+        }
+    }
+
+    /**
+     * Lightweight array-free key for the most common 1-enchantment case.
+     */
+    private static final class SingleEnchantKey implements SingleEnchantKeyView {
+        final boolean showInTooltip;
+        final WeakReference<Holder<Enchantment>> holderRef;
+        final int level;
+        final int hash;
+
+        SingleEnchantKey(boolean showInTooltip, Holder<Enchantment> holder, int level, int hash) {
+            this.showInTooltip = showInTooltip;
+            this.holderRef = new WeakReference<>(holder);
+            this.level = level;
+            this.hash = hash;
+        }
+
+        @Override
+        public boolean showInTooltip() {
+            return showInTooltip;
+        }
+
+        @Override
+        public Holder<Enchantment> holder() {
+            return holderRef.get();
+        }
+
+        @Override
+        public int level() {
+            return level;
+        }
+
+        @Override
+        public int hash() {
+            return hash;
+        }
+
+        @Override
+        public int hashCode() {
+            return hash;
+        }
+
+        @Override
+        public boolean equals(Object obj) {
+            if (this == obj) return true;
+            if (!(obj instanceof SingleEnchantKeyView other)) return false;
+            if (this.hash != other.hash()
+                    || this.showInTooltip != other.showInTooltip()
+                    || this.level != other.level()) {
                 return false;
             }
             Holder<Enchantment> h1 = this.holderRef.get();
-            return h1 != null && h1 == other.holderRef.get();
+            return h1 != null && h1 == other.holder();
         }
     }
 
