@@ -1,5 +1,6 @@
 package com.atmmemopt.mixin;
 
+import com.atmmemopt.OptCategory;
 import com.atmmemopt.config.AtmMemOptConfig;
 import net.neoforged.fml.loading.LoadingModList;
 import org.objectweb.asm.tree.ClassNode;
@@ -8,28 +9,48 @@ import org.slf4j.LoggerFactory;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Controls conditional application of AtmMemOpt mixins based on both
- * target mod presence (LoadingModList) and user configuration flags.
+ * Controls conditional application of AtmMemOpt mixins based on target mod presence
+ * (LoadingModList), category master switches ([categories]), and per-feature flags ([modules]).
  */
 public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
     private static final Logger LOGGER = LoggerFactory.getLogger("AtmMemOptMixinPlugin");
     private static final String MIXIN_PACKAGE_PREFIX = "com.atmmemopt.mixin.";
     private static final Set<String> APPLIED_MODULES = ConcurrentHashMap.newKeySet();
+    private static final EnumMap<OptCategory, Set<String>> APPLIED_BY_CATEGORY = new EnumMap<>(OptCategory.class);
+
+    static {
+        for (OptCategory cat : OptCategory.values()) {
+            APPLIED_BY_CATEGORY.put(cat, ConcurrentHashMap.newKeySet());
+        }
+    }
 
     public static boolean isModuleApplied(String moduleId) {
         return APPLIED_MODULES.contains(moduleId);
     }
 
+    public static int getAppliedCount(OptCategory category) {
+        Set<String> set = APPLIED_BY_CATEGORY.get(category);
+        return set == null ? 0 : set.size();
+    }
+
+    public static boolean isCategoryEnabledEarly(OptCategory category) {
+        return AtmMemOptConfig.getEarlyBoolean(category.configKey(), true);
+    }
+
     private static boolean recordAndReturn(String moduleId, boolean apply) {
-        if (apply) {
+        OptCategory category = OptCategory.ofModule(moduleId);
+        boolean effective = apply && isCategoryEnabledEarly(category);
+        if (effective) {
             APPLIED_MODULES.add(moduleId);
+            APPLIED_BY_CATEGORY.get(category).add(moduleId);
         }
-        return apply;
+        return effective;
     }
 
     @Override
@@ -244,13 +265,9 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
             boolean parallelJson = AtmMemOptConfig.getEarlyBoolean("enableParallelJsonReload", true);
             boolean aetherSkip = isModPresent("aether")
                     && AtmMemOptConfig.getEarlyBoolean("enableAetherRecipeReloadSkip", true);
-            if (parallelJson) {
-                recordAndReturn("M37", true);
-            }
-            if (aetherSkip) {
-                recordAndReturn("M43", true);
-            }
-            return parallelJson || aetherSkip;
+            boolean applied37 = recordAndReturn("M37", parallelJson);
+            boolean applied43 = recordAndReturn("M43", aetherSkip);
+            return applied37 || applied43;
         }
 
         // Module 44 (Client Startup CPU + RAM, Oracle Index): Lazy ONNX/embedding thread start
@@ -270,13 +287,9 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
         if (relative.startsWith("recipe.")) {
             boolean parallel = AtmMemOptConfig.getEarlyBoolean("enableParallelRecipeDecode", true);
             boolean memo = AtmMemOptConfig.getEarlyBoolean("enableRecipeMemoization", true);
-            if (parallel) {
-                recordAndReturn("M32", true);
-            }
-            if (memo) {
-                recordAndReturn("M35", true);
-            }
-            return parallel || memo;
+            boolean applied32 = recordAndReturn("M32", parallel);
+            boolean applied35 = recordAndReturn("M35", memo);
+            return applied32 || applied35;
         }
 
         // Module 33 (Client, JEI): UID memoization during JEI registration.

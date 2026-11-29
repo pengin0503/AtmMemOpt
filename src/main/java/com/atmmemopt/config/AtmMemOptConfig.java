@@ -22,6 +22,13 @@ public final class AtmMemOptConfig {
 
     public static final ModConfigSpec SPEC;
 
+    public static final ModConfigSpec.BooleanValue ENABLE_RAM_OPTIMIZATIONS;
+    public static final ModConfigSpec.BooleanValue ENABLE_GPU_OPTIMIZATIONS;
+    public static final ModConfigSpec.BooleanValue ENABLE_CPU_OPTIMIZATIONS;
+    public static final ModConfigSpec.BooleanValue ENABLE_LOAD_OPTIMIZATIONS;
+    public static final ModConfigSpec.BooleanValue ENABLE_IO_OPTIMIZATIONS;
+    public static final ModConfigSpec.BooleanValue ENABLE_DIAGNOSTICS;
+
     public static final ModConfigSpec.BooleanValue ENABLE_OWO_DERIVED_MAP_OPT;
     public static final ModConfigSpec.BooleanValue ENABLE_PATCHED_COMPONENT_MAP_OPT;
     public static final ModConfigSpec.BooleanValue ENABLE_IRONS_SPELL_CONTAINER_OPT;
@@ -134,7 +141,36 @@ public final class AtmMemOptConfig {
     static {
         ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
 
-        builder.comment("AtmMemOpt module toggles. Changes to Mixin toggles require a game restart.")
+        builder.comment("Master switches by effect category (RAM / GPU / CPU / LOAD / IO / DIAG). Disabling a category disables all features in that group. Changes require a game restart.")
+               .push("categories");
+
+        ENABLE_RAM_OPTIMIZATIONS = builder
+                .comment("[RAM] Master switch for all memory/heap deduplication and texture/shader cache release optimizations.")
+                .define("enableRamOptimizations", true);
+
+        ENABLE_GPU_OPTIMIZATIONS = builder
+                .comment("[GPU] Master switch for all rendering culling, Iris shader, lightmap, and sky/fog optimizations.")
+                .define("enableGpuOptimizations", true);
+
+        ENABLE_CPU_OPTIMIZATIONS = builder
+                .comment("[CPU] Master switch for all server TPS & entity/hopper tick optimizations.")
+                .define("enableCpuOptimizations", true);
+
+        ENABLE_LOAD_OPTIMIZATIONS = builder
+                .comment("[LOAD] Master switch for all startup, reload, recipe, JEI, KubeJS, Aether, and Oracle Index acceleration.")
+                .define("enableLoadOptimizations", true);
+
+        ENABLE_IO_OPTIMIZATIONS = builder
+                .comment("[IO] Master switch for all storage (LZ4 chunk compression) and disk log-spam suppression optimizations.")
+                .define("enableIoOptimizations", true);
+
+        ENABLE_DIAGNOSTICS = builder
+                .comment("[DIAG] Master switch for diagnostic/profiling tools (individual heavy diagnostics remain OFF by default).")
+                .define("enableDiagnostics", true);
+
+        builder.pop();
+
+        builder.comment("Fine-grained per-feature toggles (all governed by [categories] master switches above). Changes to Mixin toggles require a game restart.")
                .push("modules");
 
         ENABLE_OWO_DERIVED_MAP_OPT = builder

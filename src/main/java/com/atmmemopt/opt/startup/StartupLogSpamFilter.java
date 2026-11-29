@@ -79,11 +79,13 @@ public final class StartupLogSpamFilter extends AbstractFilter {
     private static boolean isConfigEnabled() {
         if (AtmMemOptConfig.isSpecLoaded()) {
             try {
-                return AtmMemOptConfig.ENABLE_STARTUP_LOG_SPAM_FILTER.get();
+                return AtmMemOptConfig.ENABLE_IO_OPTIMIZATIONS.get()
+                        && AtmMemOptConfig.ENABLE_STARTUP_LOG_SPAM_FILTER.get();
             } catch (IllegalStateException ignored) {
             }
         }
-        return AtmMemOptConfig.getEarlyBoolean("enableStartupLogSpamFilter", true);
+        return AtmMemOptConfig.getEarlyBoolean("enableIoOptimizations", true)
+                && AtmMemOptConfig.getEarlyBoolean("enableStartupLogSpamFilter", true);
     }
 
     /** Pure matching predicate, exposed for unit tests. Never suppresses ERROR or FATAL. */

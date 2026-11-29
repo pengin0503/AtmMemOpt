@@ -54,7 +54,9 @@ public final class AtmMemOptCommands {
         dispatcher.register(
                 Commands.literal("atmmemopt")
                         .then(Commands.literal("status")
-                                .executes(ctx -> executeStatus(ctx.getSource())))
+                                .executes(ctx -> executeStatusSummary(ctx.getSource()))
+                                .then(Commands.literal("detail")
+                                        .executes(ctx -> executeStatus(ctx.getSource()))))
                         .then(Commands.literal("purge-shader-cache")
                                 .executes(ctx -> executePurgeShaderCache(ctx.getSource())))
                         .then(Commands.literal("purge-caches")
@@ -91,9 +93,60 @@ public final class AtmMemOptCommands {
         );
     }
 
+    private static int executeStatusSummary(CommandSourceStack source) {
+        StringBuilder logBuf = new StringBuilder();
+        sendAndLog(source, logBuf, Component.literal("=== AtmMemOpt Status (6-Category Summary) ===").withStyle(ChatFormatting.GOLD));
+        AtmMemOptServerCommands.appendJvmMemorySummary(source, logBuf);
+
+        long ramHits = ItemEnchantmentsOptHelper.getTotalHits()
+                + VoxelShapeOptHelper.getDoubleListHits() + VoxelShapeOptHelper.getDiscreteHits() + VoxelShapeOptHelper.getShapeHits()
+                + DataComponentPatchOptHelper.getInternHits() + DataComponentPatchOptHelper.getMapShares()
+                + ResourceLocationOptHelper.getNamespaceHits() + ResourceLocationOptHelper.getInstanceHits()
+                + ClimateParameterOptHelper.getInternHits() + ClimateParameterOptHelper.getArrayHits()
+                + TagEntryOptHelper.getInternHits()
+                + StyleOptHelper.getHits()
+                + BakedQuadOptHelper.getVertexHits() + BakedQuadOptHelper.getQuadHits()
+                + JeiTypedItemStackOptHelper.getPlainHits() + JeiTypedItemStackOptHelper.getPatchedHits()
+                + NbtInternOptHelper.getKeyHits() + NbtInternOptHelper.getStringTagHits()
+                + LiteralContentsOptHelper.getHits();
+        sendAndLog(source, logBuf, Component.literal(String.format(
+                "[RAM]  %s (%d active) | dedupHits=%d, mipFreed=%s, quadSaved=%s",
+                AtmMemOptConfig.ENABLE_RAM_OPTIMIZATIONS.get() ? "ON" : "OFF",
+                com.atmmemopt.mixin.AtmMemOptMixinPlugin.getAppliedCount(com.atmmemopt.OptCategory.RAM),
+                ramHits,
+                fmtMB(SpriteMipmapReleaseHelper.getEstimatedBytesFreed()),
+                fmtMB(BakedQuadOptHelper.getEstimatedBytesSaved())
+        )).withStyle(ChatFormatting.GREEN));
+
+        long gpuSaved = BerCullingHelper.getCulledCount()
+                + EntityCullingHelper.getCulledCount() + EntityCullingHelper.getBlobShadowsCulledCount()
+                + ParticleCullingHelper.getTotalCulled() + ParticleCullingHelper.getShadowPassRenderSkipped()
+                + LightTextureOptHelper.getUpdatesSkipped()
+                + SkyFogSamplerOptHelper.getSkyHits() + SkyFogSamplerOptHelper.getFogHits();
+        sendAndLog(source, logBuf, Component.literal(String.format(
+                "[GPU]  %s (%d active) | culled/skipped=%d (BER=%d, Entity=%d, Particle=%d, LightTex=%d, SkyFog=%d)",
+                AtmMemOptConfig.ENABLE_GPU_OPTIMIZATIONS.get() ? "ON" : "OFF",
+                com.atmmemopt.mixin.AtmMemOptMixinPlugin.getAppliedCount(com.atmmemopt.OptCategory.GPU),
+                gpuSaved,
+                BerCullingHelper.getCulledCount(),
+                EntityCullingHelper.getCulledCount(),
+                ParticleCullingHelper.getTotalCulled() + ParticleCullingHelper.getShadowPassRenderSkipped(),
+                LightTextureOptHelper.getUpdatesSkipped(),
+                SkyFogSamplerOptHelper.getSkyHits() + SkyFogSamplerOptHelper.getFogHits()
+        )).withStyle(ChatFormatting.GREEN));
+
+        AtmMemOptServerCommands.appendCpuLoadIoDiagSummary(source, logBuf);
+
+        sendAndLog(source, logBuf, Component.literal(
+                "Tip: run /atmmemopt status detail for full per-feature breakdown."
+        ).withStyle(ChatFormatting.GRAY));
+        AtmMemOpt.LOGGER.info("\n{}", logBuf);
+        return 1;
+    }
+
     private static int executeStatus(CommandSourceStack source) {
         StringBuilder logBuf = new StringBuilder();
-        sendAndLog(source, logBuf, Component.literal("=== AtmMemOpt Memory Status ===").withStyle(ChatFormatting.GOLD));
+        sendAndLog(source, logBuf, Component.literal("=== AtmMemOpt Detailed Status ===").withStyle(ChatFormatting.GOLD));
         AtmMemOptServerCommands.appendJvmMemorySummary(source, logBuf);
         AtmMemOptServerCommands.appendCommonModulesStatus(source, logBuf);
 

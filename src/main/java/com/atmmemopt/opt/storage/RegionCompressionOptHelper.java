@@ -37,22 +37,26 @@ public final class RegionCompressionOptHelper {
     }
 
     public static void applyConfiguredMode() {
+        boolean ioEnabled;
         boolean enabled;
         String rawMode;
         if (AtmMemOptConfig.isSpecLoaded()) {
             try {
+                ioEnabled = AtmMemOptConfig.ENABLE_IO_OPTIMIZATIONS.get();
                 enabled = AtmMemOptConfig.ENABLE_REGION_COMPRESSION_OPT.get();
                 rawMode = AtmMemOptConfig.REGION_COMPRESSION_MODE.get();
             } catch (IllegalStateException ignored) {
+                ioEnabled = AtmMemOptConfig.getEarlyBoolean("enableIoOptimizations", true);
                 enabled = AtmMemOptConfig.getEarlyBoolean("enableRegionCompressionOpt", true);
                 rawMode = AtmMemOptConfig.getEarlyString("regionCompressionMode", "lz4");
             }
         } else {
+            ioEnabled = AtmMemOptConfig.getEarlyBoolean("enableIoOptimizations", true);
             enabled = AtmMemOptConfig.getEarlyBoolean("enableRegionCompressionOpt", true);
             rawMode = AtmMemOptConfig.getEarlyString("regionCompressionMode", "lz4");
         }
 
-        if (!enabled) {
+        if (!ioEnabled || !enabled) {
             activeMode = "vanilla";
             applied = false;
             return;

@@ -68,7 +68,9 @@ public final class AtmMemOptServerCommands {
                 Commands.literal(literal)
                         .requires(src -> src.hasPermission(2))
                         .then(Commands.literal("status")
-                                .executes(ctx -> executeServerStatus(ctx.getSource())))
+                                .executes(ctx -> executeServerStatusSummary(ctx.getSource()))
+                                .then(Commands.literal("detail")
+                                        .executes(ctx -> executeServerStatus(ctx.getSource()))))
                         .then(Commands.literal("purge-caches")
                                 .executes(ctx -> executeServerPurgeCaches(ctx.getSource())))
         );
@@ -418,9 +420,86 @@ public final class AtmMemOptServerCommands {
         )).withStyle(ChatFormatting.GREEN));
     }
 
+    public static void appendCpuLoadIoDiagSummary(CommandSourceStack source, StringBuilder logBuf) {
+        long cpuSaved = MobAiThrottleHelper.getThrottledTicks()
+                + EntityPushThrottleHelper.getSkippedTicks()
+                + HopperOptHelper.getEntityScansSkipped()
+                + EntityMergeOptHelper.getItemScansExpanded()
+                + EntityMergeOptHelper.getXpScansExpanded();
+        sendAndLog(source, logBuf, Component.literal(String.format(
+                "[CPU]  %s (%d active) | tickOpsSaved=%d (mobAi=%d, push=%d, hopper=%d, merge=%d)",
+                AtmMemOptConfig.ENABLE_CPU_OPTIMIZATIONS.get() ? "ON" : "OFF",
+                AtmMemOptMixinPlugin.getAppliedCount(com.atmmemopt.OptCategory.CPU),
+                cpuSaved,
+                MobAiThrottleHelper.getThrottledTicks(),
+                EntityPushThrottleHelper.getSkippedTicks(),
+                HopperOptHelper.getEntityScansSkipped(),
+                EntityMergeOptHelper.getItemScansExpanded() + EntityMergeOptHelper.getXpScansExpanded()
+        )).withStyle(ChatFormatting.GREEN));
+
+        sendAndLog(source, logBuf, Component.literal(String.format(
+                "[LOAD] %s (%d active) | jsonFilesParallel=%d, aetherSkipped=%d, kubejsScansSkipped=%d, jeistuffSkipped=%d",
+                AtmMemOptConfig.ENABLE_LOAD_OPTIMIZATIONS.get() ? "ON" : "OFF",
+                AtmMemOptMixinPlugin.getAppliedCount(com.atmmemopt.OptCategory.LOAD),
+                ParallelJsonReloadHelper.getFilesParsedParallel(),
+                com.atmmemopt.opt.startup.AetherOptHelper.getPreparesSkipped(),
+                KubeJsAssetValidationHelper.getScansSkipped(),
+                ReloadProfiler.getJeiStuffLootSkipped()
+        )).withStyle(ChatFormatting.GREEN));
+
+        long logsSuppressed = KubeJsSkipLogHelper.getSuppressedCount()
+                + KubeJsSkipLogHelper.getSuppressedConditionsCount()
+                + StartupLogSpamFilter.getSuppressedCount();
+        sendAndLog(source, logBuf, Component.literal(String.format(
+                "[IO]   %s (%d active) | regionCompression=%s, logsSuppressed=%d",
+                AtmMemOptConfig.ENABLE_IO_OPTIMIZATIONS.get() ? "ON" : "OFF",
+                AtmMemOptMixinPlugin.getAppliedCount(com.atmmemopt.OptCategory.IO),
+                RegionCompressionOptHelper.getActiveMode(),
+                logsSuppressed
+        )).withStyle(ChatFormatting.GREEN));
+
+        sendAndLog(source, logBuf, Component.literal(String.format(
+                "[DIAG] %s (%d active) | reloadProfiles=%d, sampler=%s",
+                AtmMemOptConfig.ENABLE_DIAGNOSTICS.get() ? "ON" : "OFF",
+                AtmMemOptMixinPlugin.getAppliedCount(com.atmmemopt.OptCategory.DIAG),
+                ReloadProfiler.getReloadProfilesLogged(),
+                StartupSampler.status()
+        )).withStyle(ChatFormatting.AQUA));
+    }
+
+    private static int executeServerStatusSummary(CommandSourceStack source) {
+        StringBuilder logBuf = new StringBuilder();
+        sendAndLog(source, logBuf, Component.literal("=== AtmMemOpt Server Status (Category Summary) ===").withStyle(ChatFormatting.GOLD));
+        appendJvmMemorySummary(source, logBuf);
+
+        long ramHits = ItemEnchantmentsOptHelper.getTotalHits()
+                + VoxelShapeOptHelper.getDoubleListHits() + VoxelShapeOptHelper.getDiscreteHits() + VoxelShapeOptHelper.getShapeHits()
+                + DataComponentPatchOptHelper.getInternHits() + DataComponentPatchOptHelper.getMapShares()
+                + ResourceLocationOptHelper.getNamespaceHits() + ResourceLocationOptHelper.getInstanceHits()
+                + ClimateParameterOptHelper.getInternHits() + ClimateParameterOptHelper.getArrayHits()
+                + TagEntryOptHelper.getInternHits()
+                + StyleOptHelper.getHits()
+                + NbtInternOptHelper.getKeyHits() + NbtInternOptHelper.getStringTagHits()
+                + LiteralContentsOptHelper.getHits();
+        sendAndLog(source, logBuf, Component.literal(String.format(
+                "[RAM]  %s (%d active) | dedupHits=%d, detectorsAvoided=%d",
+                AtmMemOptConfig.ENABLE_RAM_OPTIMIZATIONS.get() ? "ON" : "OFF",
+                AtmMemOptMixinPlugin.getAppliedCount(com.atmmemopt.OptCategory.RAM),
+                ramHits,
+                PalettedContainerOptHelper.getDetectorsAvoided()
+        )).withStyle(ChatFormatting.GREEN));
+
+        appendCpuLoadIoDiagSummary(source, logBuf);
+        sendAndLog(source, logBuf, Component.literal(
+                "Tip: run /atmmemopt-server status detail for full per-feature breakdown."
+        ).withStyle(ChatFormatting.GRAY));
+        AtmMemOpt.LOGGER.info("\n{}", logBuf);
+        return 1;
+    }
+
     private static int executeServerStatus(CommandSourceStack source) {
         StringBuilder logBuf = new StringBuilder();
-        sendAndLog(source, logBuf, Component.literal("=== AtmMemOpt Server Status ===").withStyle(ChatFormatting.GOLD));
+        sendAndLog(source, logBuf, Component.literal("=== AtmMemOpt Server Detailed Status ===").withStyle(ChatFormatting.GOLD));
         appendJvmMemorySummary(source, logBuf);
         appendCommonModulesStatus(source, logBuf);
         AtmMemOpt.LOGGER.info("\n{}", logBuf);

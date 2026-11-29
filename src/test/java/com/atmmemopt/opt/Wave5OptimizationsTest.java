@@ -192,4 +192,16 @@ class Wave5OptimizationsTest {
         assertEquals(defBefore + 1, com.atmmemopt.opt.startup.OracleIndexOptHelper.getDeferredCount());
         assertEquals(trigBefore + 1, com.atmmemopt.opt.startup.OracleIndexOptHelper.getTriggeredOnDemand());
     }
+
+    @Test
+    void optCategoryMappingCoversAllSixCategories() {
+        assertEquals(6, com.atmmemopt.OptCategory.values().length);
+        assertEquals(com.atmmemopt.OptCategory.RAM, com.atmmemopt.OptCategory.ofModule("M40"));
+        assertEquals(com.atmmemopt.OptCategory.GPU, com.atmmemopt.OptCategory.ofModule("M42"));
+        assertEquals(com.atmmemopt.OptCategory.CPU, com.atmmemopt.OptCategory.ofModule("M41"));
+        assertEquals(com.atmmemopt.OptCategory.LOAD, com.atmmemopt.OptCategory.ofModule("M43"));
+        assertEquals(com.atmmemopt.OptCategory.LOAD, com.atmmemopt.OptCategory.ofModule("M44"));
+        assertEquals(com.atmmemopt.OptCategory.IO, com.atmmemopt.OptCategory.ofModule("M38a"));
+        assertEquals(com.atmmemopt.OptCategory.DIAG, com.atmmemopt.OptCategory.ofModule("M5"));
+    }
 }
