@@ -20,6 +20,7 @@ import com.atmmemopt.opt.render.UnfocusedFpsLimitHelper;
 import com.atmmemopt.opt.resloc.ResourceLocationOptHelper;
 import com.atmmemopt.opt.shapes.VoxelShapeOptHelper;
 import com.atmmemopt.opt.startup.JeiFilterOptHelper;
+import com.atmmemopt.opt.startup.RecipeParallelDecodeHelper;
 import com.atmmemopt.opt.startup.ReloadProfiler;
 import com.atmmemopt.opt.tags.TagEntryOptHelper;
 import com.atmmemopt.opt.text.StyleOptHelper;
@@ -303,6 +304,8 @@ public final class AtmMemOptCommands {
         if (FMLEnvironment.dist == Dist.CLIENT) {
             JeiFuelRecipeCacheHelper.clearCache();
         }
+        // M32: diagnostic snapshot only; the learned blocklist is preserved on purpose.
+        RecipeParallelDecodeHelper.resetDiag();
 
         Component msg = Component.literal(String.format(
                 "[AtmMemOpt] Purged caches: M3=%d, M4=%d, M6=%d, M7=%d, M10=%d, M12=%d, M13=%d, M15=%d, M16=%d, M22=%d, M27=%d, M28=%d",

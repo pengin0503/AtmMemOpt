@@ -21,6 +21,7 @@ import com.atmmemopt.opt.render.UnfocusedFpsLimitHelper;
 import com.atmmemopt.opt.resloc.ResourceLocationOptHelper;
 import com.atmmemopt.opt.shapes.VoxelShapeOptHelper;
 import com.atmmemopt.opt.startup.KubeJsSkipLogFilter;
+import com.atmmemopt.opt.startup.RecipeParallelDecodeHelper;
 import com.atmmemopt.opt.startup.ReloadProfiler;
 import com.atmmemopt.opt.startup.StartupSampler;
 import com.atmmemopt.opt.tags.TagEntryOptHelper;
@@ -64,6 +65,9 @@ public class AtmMemOpt {
 
         modContainer.registerConfig(ModConfig.Type.COMMON, AtmMemOptConfig.SPEC, "atmmemopt-common.toml");
 
+        // M32: read the blocklist/threshold early too (apply may run before ModConfig load).
+        RecipeParallelDecodeHelper.refreshConfig();
+
         modEventBus.addListener((ModConfigEvent.Loading event) -> refreshCachedConfig(event.getConfig()));
         modEventBus.addListener((ModConfigEvent.Reloading event) -> refreshCachedConfig(event.getConfig()));
 
@@ -99,6 +103,7 @@ public class AtmMemOpt {
         ClimateParameterOptHelper.clearCache();
         TagEntryOptHelper.clearCache();
         StyleOptHelper.clearCache();
+        RecipeParallelDecodeHelper.resetDiag();
         // Strong Class keys in the render diag maps must not survive logout/server stop.
         BerCullingHelper.clearClassStats();
         EntityCullingHelper.clearClassStats();
@@ -125,6 +130,7 @@ public class AtmMemOpt {
         }
         MobAiThrottleHelper.refreshConfig();
         EntityMergeOptHelper.refreshConfig();
+        RecipeParallelDecodeHelper.refreshConfig();
         if (FMLEnvironment.dist == Dist.CLIENT) {
             ClientInit.refreshConfig();
         }

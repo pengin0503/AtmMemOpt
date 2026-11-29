@@ -64,6 +64,8 @@
     "tick.ItemEntityMergeMixin",
     "tick.ExperienceOrbMergeMixin",
     "tick.HopperOptMixin",
+    "recipe.RecipeManagerAccessor",
+    "recipe.RecipeManagerMixin",
     "text.StyleAccessor",
     "text.StyleMixin"
   ],

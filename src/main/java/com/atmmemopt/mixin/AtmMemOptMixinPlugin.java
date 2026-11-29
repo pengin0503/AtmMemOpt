@@ -213,6 +213,12 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
             return recordAndReturn("M30", AtmMemOptConfig.getEarlyBoolean("enableHopperOpt", true));
         }
 
+        // Module 32 (World Load): parallel DFU decode in vanilla RecipeManager.apply().
+        // RecipeManager is a vanilla class present on both physical sides; no mod gate.
+        if (relative.startsWith("recipe.")) {
+            return recordAndReturn("M32", AtmMemOptConfig.getEarlyBoolean("enableParallelRecipeDecode", true));
+        }
+
         // Module 28 (Client, JEI): NormalizedTypedItem / NormalizedTypedItemStack deduplication
         if (relative.startsWith("jei.")) {
             return recordAndReturn("M28", isModPresent("jei")

@@ -1,0 +1,111 @@
+package com.atmmemopt.opt.startup;
+
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class RecipeParallelDecodeHelperTest {
+
+    private static RecipeParallelDecodeHelper.Input<Integer> valueInput(int value) {
+        return new RecipeParallelDecodeHelper.Input<>("test:recipe_" + value, null, () -> value);
+    }
+
+    @Test
+    void parallelDecodeKeepsOriginalOrderAndUsesWorkers() {
+        List<RecipeParallelDecodeHelper.Input<Integer>> inputs = new ArrayList<>();
+        for (int i = 0; i < 256; i++) {
+            inputs.add(valueInput(i));
+        }
+        List<RecipeParallelDecodeHelper.Attempt<Integer>> attempts =
+                RecipeParallelDecodeHelper.decodeAll(inputs, true);
+
+        assertEquals(inputs.size(), attempts.size());
+        for (int i = 0; i < attempts.size(); i++) {
+            assertEquals(i, attempts.get(i).value);
+            assertNull(attempts.get(i).error);
+            assertTrue(attempts.get(i).parallelAttempted);
+            assertFalse(attempts.get(i).fallbackRetry);
+        }
+    }
+
+    @Test
+    void sequentialPathNeverTouchesWorkers() {
+        List<RecipeParallelDecodeHelper.Input<Integer>> inputs = new ArrayList<>();
+        for (int i = 0; i < 16; i++) {
+            inputs.add(valueInput(i));
+        }
+        List<RecipeParallelDecodeHelper.Attempt<Integer>> attempts =
+                RecipeParallelDecodeHelper.decodeAll(inputs, false);
+
+        assertEquals(inputs.size(), attempts.size());
+        for (int i = 0; i < attempts.size(); i++) {
+            assertEquals(i, attempts.get(i).value);
+            assertFalse(attempts.get(i).parallelAttempted);
+        }
+    }
+
+    @Test
+    void workerFailureIsRetriedSequentiallyAndLearnsTheSerializerType() {
+        String type = "atmmemopt_test:flaky_" + System.nanoTime();
+        assertFalse(RecipeParallelDecodeHelper.isBlocklisted(type));
+
+        AtomicBoolean firstCall = new AtomicBoolean(true);
+        RecipeParallelDecodeHelper.Input<String> flaky = new RecipeParallelDecodeHelper.Input<>(
+                "atmmemopt_test:flaky_recipe", type, () -> {
+                    if (firstCall.getAndSet(false)) {
+                        throw new IllegalArgumentException("simulated non-thread-safe serializer");
+                    }
+                    return "recovered";
+                });
+
+        List<RecipeParallelDecodeHelper.Attempt<String>> attempts =
+                RecipeParallelDecodeHelper.decodeAll(List.of(flaky), true);
+
+        assertEquals(1, attempts.size());
+        assertEquals("recovered", attempts.get(0).value);
+        assertNull(attempts.get(0).error);
+        assertFalse(attempts.get(0).parallelAttempted);
+        assertTrue(attempts.get(0).fallbackRetry);
+        // The type is now permanently sequential for this JVM.
+        assertTrue(RecipeParallelDecodeHelper.isBlocklisted(type));
+
+        AtomicBoolean ranOnWorker = new AtomicBoolean(false);
+        RecipeParallelDecodeHelper.Input<String> later = new RecipeParallelDecodeHelper.Input<>(
+                "atmmemopt_test:later_recipe", type, () -> {
+                    ranOnWorker.set(!Thread.currentThread().getName().startsWith("main"));
+                    return "later";
+                });
+        List<RecipeParallelDecodeHelper.Attempt<String>> laterAttempts =
+                RecipeParallelDecodeHelper.decodeAll(List.of(later), true);
+        assertEquals("later", laterAttempts.get(0).value);
+        assertFalse(laterAttempts.get(0).parallelAttempted);
+        assertFalse(ranOnWorker.get());
+    }
+
+    @Test
+    void sequentialRetryFailureIsCapturedForVanillaErrorHandling() {
+        String type = "atmmemopt_test:always_broken_" + System.nanoTime();
+        RecipeParallelDecodeHelper.Input<String> broken = new RecipeParallelDecodeHelper.Input<>(
+                "atmmemopt_test:broken_recipe", type, () -> {
+                    throw new IllegalArgumentException("simulated parse error");
+                });
+
+        List<RecipeParallelDecodeHelper.Attempt<String>> attempts =
+                RecipeParallelDecodeHelper.decodeAll(List.of(broken), true);
+
+        assertEquals(1, attempts.size());
+        assertNull(attempts.get(0).value);
+        assertNotNull(attempts.get(0).error);
+        assertTrue(attempts.get(0).error instanceof IllegalArgumentException);
+        assertTrue(attempts.get(0).fallbackRetry);
+        assertTrue(RecipeParallelDecodeHelper.isBlocklisted(type));
+    }
+}
