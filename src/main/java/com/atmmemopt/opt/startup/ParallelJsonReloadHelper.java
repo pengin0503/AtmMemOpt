@@ -38,6 +38,12 @@ import java.util.concurrent.atomic.LongAdder;
 public final class ParallelJsonReloadHelper {
     private static final Logger LOGGER = LoggerFactory.getLogger("AtmMemOptParallelJson");
 
+    /**
+     * Files per worker task. The old 1-file/1-Callable scheme created 218,683 FutureTasks in
+     * ATM10; chunking at 256 keeps the same per-file outcome contract with ~854 tasks.
+     */
+    static final int CHUNK_SIZE = 256;
+
     private static volatile boolean enabled = true;
     private static volatile int minFiles = 256;
 
@@ -77,63 +83,103 @@ public final class ParallelJsonReloadHelper {
      * shared self-expiring daemon pool and returns results in the exact input order.
      */
     public static <T> List<ParseOutcome<T>> parseAllParallel(List<Callable<T>> tasks) {
+        return parseAllChunked(tasks, CHUNK_SIZE, AtmMemOptWorkers.getPool());
+    }
+
+    /**
+     * Package-private pure chunk helper (unit-testable with any executor): submits one task per
+     * chunk of {@code chunkSize} files, flattens results in exact input order, and keeps the
+     * original per-file {@link ParseOutcome} contract - a failing file is recorded as a failed
+     * outcome and never aborts the rest of its chunk. On caller interruption, unfinished chunks
+     * are cancelled and their files are retried sequentially on the calling thread, one by one;
+     * already-completed chunks are reused. The interrupt flag is restored only AFTER the whole
+     * fallback loop (PR #26 fix) so sequential I/O is not killed by ClosedByInterruptException.
+     */
+    static <T> List<ParseOutcome<T>> parseAllChunked(List<Callable<T>> tasks, int chunkSize,
+                                                     ExecutorService executor) {
         int n = tasks.size();
         List<ParseOutcome<T>> outcomes = new ArrayList<>(n);
         if (n == 0) {
             return outcomes;
         }
-        ExecutorService pool = AtmMemOptWorkers.getPool();
-        List<Future<ParseOutcome<T>>> futures = new ArrayList<>(n);
-        for (Callable<T> task : tasks) {
-            futures.add(pool.submit(() -> {
-                try {
-                    return ParseOutcome.ok(task.call());
-                } catch (Throwable t) {
-                    return ParseOutcome.fail(t);
+        int step = Math.max(1, chunkSize);
+        int chunkCount = (n + step - 1) / step;
+        List<Future<List<ParseOutcome<T>>>> futures = new ArrayList<>(chunkCount);
+        List<Integer> chunkSizes = new ArrayList<>(chunkCount);
+        for (int from = 0; from < n; from += step) {
+            int startIdx = from;
+            int endIdx = Math.min(n, from + step);
+            chunkSizes.add(endIdx - startIdx);
+            futures.add(executor.submit(() -> {
+                List<ParseOutcome<T>> chunkOut = new ArrayList<>(endIdx - startIdx);
+                for (int i = startIdx; i < endIdx; i++) {
+                    // Per-file semantics: one malformed file must not lose the others.
+                    try {
+                        chunkOut.add(ParseOutcome.ok(tasks.get(i).call()));
+                    } catch (Throwable t) {
+                        chunkOut.add(ParseOutcome.fail(t));
+                    }
                 }
+                return chunkOut;
             }));
         }
-        for (int i = 0; i < n; i++) {
+        for (int c = 0; c < chunkCount; c++) {
+            int expected = chunkSizes.get(c);
+            List<ParseOutcome<T>> chunkOut;
             try {
-                outcomes.add(futures.get(i).get());
+                chunkOut = futures.get(c).get();
             } catch (InterruptedException e) {
                 FALLBACKS.increment();
-                // Cancel unfinished tasks and finish sequentially on the calling thread.
-                // The interrupt flag is intentionally restored only AFTER this loop: fallback
-                // tasks perform real I/O (resource.openAsReader()), which can fail immediately
-                // with ClosedByInterruptException if the flag is already set.
-                for (int j = i; j < n; j++) {
-                    Future<ParseOutcome<T>> future = futures.get(j);
+                for (int j = c; j < chunkCount; j++) {
+                    int chunkStart = j * step;
+                    int chunkEnd = Math.min(n, chunkStart + step);
+                    Future<List<ParseOutcome<T>>> future = futures.get(j);
                     if (future.isDone()) {
-                        // A worker already produced this result: reuse it instead of re-running
-                        // the task, and keep 'outcomes' index-aligned with the input tasks.
+                        // A worker already produced this chunk's results: reuse them instead of
+                        // re-running the files, and keep 'outcomes' aligned with the input tasks.
                         try {
-                            outcomes.add(future.get());
+                            outcomes.addAll(future.get());
                         } catch (InterruptedException ie) {
                             // get() on a completed future must not block; keep the flag clear
                             // until the whole fallback has finished.
-                            outcomes.add(ParseOutcome.fail(ie));
+                            outcomes.addAll(failedChunk(chunkSizes.get(j), ie));
                         } catch (ExecutionException ee) {
-                            outcomes.add(ParseOutcome.fail(ee.getCause() != null ? ee.getCause() : ee));
+                            Throwable cause = ee.getCause() != null ? ee.getCause() : ee;
+                            outcomes.addAll(failedChunk(chunkSizes.get(j), cause));
                         } catch (Throwable t) {
-                            outcomes.add(ParseOutcome.fail(t));
+                            outcomes.addAll(failedChunk(chunkSizes.get(j), t));
                         }
                     } else {
                         future.cancel(true);
-                        try {
-                            outcomes.add(ParseOutcome.ok(tasks.get(j).call()));
-                        } catch (Throwable t) {
-                            outcomes.add(ParseOutcome.fail(t));
+                        // Sequential retry is per file, exactly like the pre-chunk behaviour.
+                        for (int i = chunkStart; i < chunkEnd; i++) {
+                            try {
+                                outcomes.add(ParseOutcome.ok(tasks.get(i).call()));
+                            } catch (Throwable t) {
+                                outcomes.add(ParseOutcome.fail(t));
+                            }
                         }
                     }
                 }
+                // Deliberately last: restoring earlier makes fallback I/O fail immediately.
                 Thread.currentThread().interrupt();
                 break;
             } catch (ExecutionException e) {
-                outcomes.add(ParseOutcome.fail(e.getCause() != null ? e.getCause() : e));
+                Throwable cause = e.getCause() != null ? e.getCause() : e;
+                chunkOut = failedChunk(expected, cause);
             }
+            outcomes.addAll(chunkOut);
         }
         return outcomes;
+    }
+
+    private static <T> List<ParseOutcome<T>> failedChunk(int size, Throwable failure) {
+        List<ParseOutcome<T>> out = new ArrayList<>(size);
+        ParseOutcome<T> marker = ParseOutcome.fail(failure);
+        for (int i = 0; i < size; i++) {
+            out.add(marker);
+        }
+        return out;
     }
 
     /**
@@ -167,11 +213,8 @@ public final class ParallelJsonReloadHelper {
             Resource resource = entry.getValue();
             fileLocs.add(fileLoc);
             ids.add(id);
-            tasks.add(() -> {
-                try (Reader reader = resource.openAsReader()) {
-                    return GsonHelper.fromJson(gson, reader, JsonElement.class);
-                }
-            });
+            tasks.add(() -> readAndParse(resource::openAsReader,
+                    reader -> GsonHelper.fromJson(gson, reader, JsonElement.class)));
         }
 
         List<ParseOutcome<JsonElement>> outcomes = parseAllParallel(tasks);
@@ -214,6 +257,26 @@ public final class ParallelJsonReloadHelper {
 
     public static long getFallbacks() {
         return FALLBACKS.sum();
+    }
+
+    /**
+     * Opens one Reader per file and closes it on every path, including parse failures and
+     * worker interruption. Package-private so the close contract can be unit-tested directly.
+     */
+    static <T> T readAndParse(ReaderOpener opener, ReaderParser<T> parser) throws IOException {
+        try (Reader reader = opener.open()) {
+            return parser.parse(reader);
+        }
+    }
+
+    @FunctionalInterface
+    interface ReaderOpener {
+        Reader open() throws IOException;
+    }
+
+    @FunctionalInterface
+    interface ReaderParser<T> {
+        T parse(Reader reader);
     }
 
     public static final class ParseOutcome<T> {

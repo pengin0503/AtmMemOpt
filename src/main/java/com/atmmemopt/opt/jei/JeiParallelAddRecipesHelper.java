@@ -125,6 +125,8 @@ public final class JeiParallelAddRecipesHelper {
     private static final LongAdder REDONE = new LongAdder();
     private static final LongAdder FAILED = new LongAdder();
     private static final LongAdder MERGED = new LongAdder();
+    /** Recipes skipped by addRecipe() throwing during the sequential merge (audit M-05). */
+    private static final LongAdder DROPPED_MERGE = new LongAdder();
 
     private static volatile String lastCategory = "none";
     private static volatile int lastCategoryRecipes;
@@ -341,6 +343,11 @@ public final class JeiParallelAddRecipesHelper {
         return helper.getUid(ingredient, context);
     }
 
+    /** One recipe was silently skipped by a throwing recipeMap.addRecipe() in the merge loop. */
+    public static void recordDroppedMerge() {
+        DROPPED_MERGE.increment();
+    }
+
     /** Learned blocklist entry: this category never uses the parallel path again. */
     public static void noteCategoryFailure(String categoryId) {
         if (BLOCKED.add(categoryId)) {
@@ -386,6 +393,7 @@ public final class JeiParallelAddRecipesHelper {
         REDONE.reset();
         FAILED.reset();
         MERGED.reset();
+        DROPPED_MERGE.reset();
         lastCategory = "none";
         lastCategoryRecipes = 0;
         lastTotalRecipes = 0;
@@ -416,10 +424,11 @@ public final class JeiParallelAddRecipesHelper {
             counts.append(",...(").append(lastCounts.length).append(" total)");
         }
         return String.format(
-                "M34 batches=%d precomputed=%d skipped=%d redone=%d failed=%d merged=%d blockedCategories=%d "
+                "M34 batches=%d precomputed=%d skipped=%d redone=%d failed=%d merged=%d droppedMerge=%d blockedCategories=%d "
                         + "last[cat=%s recipes=%d total=%d categories=%d added=%d redone=%d skipped=%d failed=%d "
                         + "precomputeMs=%d counts=[%s] fingerprint=%016x] (compare ON vs OFF: total/recipes/counts/fp must match)",
-                BATCHES.sum(), PRECOMPUTED.sum(), SKIPPED.sum(), REDONE.sum(), FAILED.sum(), MERGED.sum(), BLOCKED.size(),
+                BATCHES.sum(), PRECOMPUTED.sum(), SKIPPED.sum(), REDONE.sum(), FAILED.sum(), MERGED.sum(),
+                DROPPED_MERGE.sum(), BLOCKED.size(),
                 lastCategory, lastCategoryRecipes, lastTotalRecipes, lastCounts.length, lastAdded, lastRedone,
                 lastSkipped, lastFailed, lastElapsedMs, counts, lastFingerprint
         );

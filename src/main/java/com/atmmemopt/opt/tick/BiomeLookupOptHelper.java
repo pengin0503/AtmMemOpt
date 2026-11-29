@@ -12,7 +12,9 @@ import java.util.concurrent.atomic.LongAdder;
  * (e.g., grass/foliage/water tinting, entity spawning, ambient checks, weather).
  *
  * Safety:
- * - 100% mathematically exact: matches on {@code (generation, managerId, seed, x, y, z)}.
+ * - 100% mathematically exact: matches on {@code (generation, manager reference, seed, x, y, z)}.
+ *   The manager is compared by {@code ==}, so an identity-hash collision cannot return a biome
+ *   produced by a different BiomeManager/level (audit M-03).
  * - O(1) cross-thread invalidation on world stop / logout via {@link #invalidateAll()}
  *   (increments {@code generation} so stale {@code Holder<Biome>} references are never
  *   returned and are overwritten on next access).
@@ -40,7 +42,10 @@ public final class BiomeLookupOptHelper {
         return (h ^ (h >>> 16)) & MASK;
     }
 
-    public static Holder<Biome> tryGet(int managerId, long seed, int x, int y, int z) {
+    public static Holder<Biome> tryGet(Object manager, long seed, int x, int y, int z) {
+        if (manager == null) {
+            return null;
+        }
         CacheTable table = THREAD_CACHE.get();
         int gen = generation;
         if (table.generation != gen) {
@@ -49,7 +54,7 @@ public final class BiomeLookupOptHelper {
         }
         int idx = slotIndex(x, y, z);
         if (table.valid[idx]
-                && table.managerIds[idx] == managerId
+                && table.managers[idx] == manager
                 && table.seeds[idx] == seed
                 && table.xs[idx] == x
                 && table.ys[idx] == y
@@ -63,8 +68,8 @@ public final class BiomeLookupOptHelper {
         return null;
     }
 
-    public static void store(int managerId, long seed, int x, int y, int z, Holder<Biome> value) {
-        if (value == null) {
+    public static void store(Object manager, long seed, int x, int y, int z, Holder<Biome> value) {
+        if (value == null || manager == null) {
             return;
         }
         CacheTable table = THREAD_CACHE.get();
@@ -74,7 +79,7 @@ public final class BiomeLookupOptHelper {
         }
         int idx = slotIndex(x, y, z);
         table.valid[idx] = true;
-        table.managerIds[idx] = managerId;
+        table.managers[idx] = manager;
         table.seeds[idx] = seed;
         table.xs[idx] = x;
         table.ys[idx] = y;
@@ -94,7 +99,7 @@ public final class BiomeLookupOptHelper {
     private static final class CacheTable {
         int generation;
         final boolean[] valid = new boolean[SLOTS];
-        final int[] managerIds = new int[SLOTS];
+        final Object[] managers = new Object[SLOTS];
         final long[] seeds = new long[SLOTS];
         final int[] xs = new int[SLOTS];
         final int[] ys = new int[SLOTS];
@@ -106,6 +111,8 @@ public final class BiomeLookupOptHelper {
             this.generation = newGen;
             for (int i = 0; i < SLOTS; i++) {
                 valid[i] = false;
+                // Drop strong references to a level's BiomeManager on world change.
+                managers[i] = null;
                 values[i] = null;
             }
         }

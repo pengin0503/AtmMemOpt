@@ -119,20 +119,46 @@ class Wave5OptimizationsTest {
     @Test
     void m39aLightTextureCacheSkipsIdenticalAndRefreshesOnChangeOrFlash() {
         LightTextureOptHelper.reset();
+        Object level = new Object();
+        Object otherLevel = new Object();
         // First call must execute
-        assertFalse(LightTextureOptHelper.shouldSkipUpdate(1, 0.8f, 0, 0f, 0f, 0f, 0.5f, 0f, 0.01f, false));
+        assertFalse(LightTextureOptHelper.shouldSkipUpdate(level, 0.8f, 0, 0f, 0f, 0f, 0.5f, 0f, 0.01f, false));
         // Identical subsequent calls skip up to MAX_CONSECUTIVE_SKIPS (8)
         for (int i = 0; i < 8; i++) {
-            assertTrue(LightTextureOptHelper.shouldSkipUpdate(1, 0.8f, 0, 0f, 0f, 0f, 0.5f, 0f, 0.01f, false));
+            assertTrue(LightTextureOptHelper.shouldSkipUpdate(level, 0.8f, 0, 0f, 0f, 0f, 0.5f, 0f, 0.01f, false));
         }
         // 9th identical call forces a periodic refresh
-        assertFalse(LightTextureOptHelper.shouldSkipUpdate(1, 0.8f, 0, 0f, 0f, 0f, 0.5f, 0f, 0.01f, false));
+        assertFalse(LightTextureOptHelper.shouldSkipUpdate(level, 0.8f, 0, 0f, 0f, 0f, 0.5f, 0f, 0.01f, false));
         // Lightning flash forces immediate update
-        assertFalse(LightTextureOptHelper.shouldSkipUpdate(1, 0.8f, 2, 0f, 0f, 0f, 0.5f, 0f, 0.01f, false));
+        assertFalse(LightTextureOptHelper.shouldSkipUpdate(level, 0.8f, 2, 0f, 0f, 0f, 0.5f, 0f, 0.01f, false));
         // Gamma change forces immediate update
-        assertFalse(LightTextureOptHelper.shouldSkipUpdate(1, 0.8f, 0, 0f, 0f, 0f, 1.0f, 0f, 0.01f, false));
-        // Level identity change forces immediate update
-        assertFalse(LightTextureOptHelper.shouldSkipUpdate(2, 0.8f, 0, 0f, 0f, 0f, 1.0f, 0f, 0.01f, false));
+        assertFalse(LightTextureOptHelper.shouldSkipUpdate(level, 0.8f, 0, 0f, 0f, 0f, 1.0f, 0f, 0.01f, false));
+        // A different level instance forces immediate update (reference comparison)
+        assertFalse(LightTextureOptHelper.shouldSkipUpdate(otherLevel, 0.8f, 0, 0f, 0f, 0f, 1.0f, 0f, 0.01f, false));
+    }
+
+    @Test
+    void m03CachesNeverHitForADifferentLevelOrManagerInstance() {
+        Object levelA = new Object();
+        Object levelB = new Object();
+        Vec3 pos = new Vec3(2.0, 3.0, 4.0);
+
+        SkyFogSamplerOptHelper.reset();
+        Vec3 skyA = SkyFogSamplerOptHelper.storeSky(levelA, pos, new Vec3(1, 0, 0));
+        assertSame(skyA, SkyFogSamplerOptHelper.tryGetSky(levelA, pos));
+        assertNull(SkyFogSamplerOptHelper.tryGetSky(levelB, pos), "another level must never hit the sky cache");
+        Vec3 fogA = SkyFogSamplerOptHelper.storeFog(levelA, pos, 0.25f, new Vec3(0, 1, 0));
+        assertSame(fogA, SkyFogSamplerOptHelper.tryGetFog(levelA, pos, 0.25f));
+        assertNull(SkyFogSamplerOptHelper.tryGetFog(levelB, pos, 0.25f), "another level must never hit the fog cache");
+        SkyFogSamplerOptHelper.reset();
+
+        LightTextureOptHelper.reset();
+        assertFalse(LightTextureOptHelper.shouldSkipUpdate(levelA, 0.8f, 0, 0f, 0f, 0f, 0.5f, 0f, 0.01f, false));
+        assertTrue(LightTextureOptHelper.shouldSkipUpdate(levelA, 0.8f, 0, 0f, 0f, 0f, 0.5f, 0f, 0.01f, false));
+        assertFalse(LightTextureOptHelper.shouldSkipUpdate(levelB, 0.8f, 0, 0f, 0f, 0f, 0.5f, 0f, 0.01f, false));
+        assertFalse(LightTextureOptHelper.shouldSkipUpdate(levelA, 0.8f, 0, 0f, 0f, 0f, 0.5f, 0f, 0.01f, false),
+                "switching back to the previous level must recompute");
+        LightTextureOptHelper.reset();
     }
 
     @Test
@@ -177,28 +203,29 @@ class Wave5OptimizationsTest {
     void m42SkyFogSamplerCacheHitsAndInvalidates() {
         com.atmmemopt.opt.render.SkyFogSamplerOptHelper.reset();
         java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        Object level = new Object();
         net.minecraft.world.phys.Vec3 pos = new net.minecraft.world.phys.Vec3(10.0, 16.0, -5.0);
         net.minecraft.world.phys.Vec3 r1 = com.atmmemopt.opt.render.SkyFogSamplerOptHelper.getOrComputeSky(
-                1, pos, () -> new net.minecraft.world.phys.Vec3(calls.incrementAndGet(), 0, 0));
+                level, pos, () -> new net.minecraft.world.phys.Vec3(calls.incrementAndGet(), 0, 0));
         net.minecraft.world.phys.Vec3 r2 = com.atmmemopt.opt.render.SkyFogSamplerOptHelper.getOrComputeSky(
-                1, pos, () -> new net.minecraft.world.phys.Vec3(calls.incrementAndGet(), 0, 0));
+                level, pos, () -> new net.minecraft.world.phys.Vec3(calls.incrementAndGet(), 0, 0));
         assertSame(r1, r2);
         assertEquals(1, calls.get());
         // Moving to another cell invalidates cache
         net.minecraft.world.phys.Vec3 r3 = com.atmmemopt.opt.render.SkyFogSamplerOptHelper.getOrComputeSky(
-                1, pos.add(1.0, 0, 0), () -> new net.minecraft.world.phys.Vec3(calls.incrementAndGet(), 0, 0));
+                level, pos.add(1.0, 0, 0), () -> new net.minecraft.world.phys.Vec3(calls.incrementAndGet(), 0, 0));
         assertNotSame(r1, r3);
         assertEquals(2, calls.get());
 
         // Fog cache hits on same time bucket and invalidates on time change
         net.minecraft.world.phys.Vec3 f1 = com.atmmemopt.opt.render.SkyFogSamplerOptHelper.getOrComputeFog(
-                1, pos, 0.25f, () -> new net.minecraft.world.phys.Vec3(0, calls.incrementAndGet(), 0));
+                level, pos, 0.25f, () -> new net.minecraft.world.phys.Vec3(0, calls.incrementAndGet(), 0));
         net.minecraft.world.phys.Vec3 f2 = com.atmmemopt.opt.render.SkyFogSamplerOptHelper.getOrComputeFog(
-                1, pos, 0.25f, () -> new net.minecraft.world.phys.Vec3(0, calls.incrementAndGet(), 0));
+                level, pos, 0.25f, () -> new net.minecraft.world.phys.Vec3(0, calls.incrementAndGet(), 0));
         assertSame(f1, f2);
         assertEquals(3, calls.get());
         net.minecraft.world.phys.Vec3 f3 = com.atmmemopt.opt.render.SkyFogSamplerOptHelper.getOrComputeFog(
-                1, pos, 0.50f, () -> new net.minecraft.world.phys.Vec3(0, calls.incrementAndGet(), 0));
+                level, pos, 0.50f, () -> new net.minecraft.world.phys.Vec3(0, calls.incrementAndGet(), 0));
         assertNotSame(f1, f3);
         assertEquals(4, calls.get());
         com.atmmemopt.opt.render.SkyFogSamplerOptHelper.reset();
@@ -207,26 +234,28 @@ class Wave5OptimizationsTest {
     @Test
     void m42SkyFogQuantizationGridAndTimeBuckets() {
         SkyFogSamplerOptHelper.reset();
+        Object level = new Object();
+        Object otherLevel = new Object();
         Vec3 pos = new Vec3(1.01, 2.01, 3.01);
         Vec3 skyResult = new Vec3(9, 0, 0);
-        SkyFogSamplerOptHelper.storeSky(11, pos, skyResult);
+        SkyFogSamplerOptHelper.storeSky(level, pos, skyResult);
         // Same 1/16 cell (floor(coord * 16)) hits.
-        assertSame(skyResult, SkyFogSamplerOptHelper.tryGetSky(11, pos.add(0.01, 0.01, 0.01)));
+        assertSame(skyResult, SkyFogSamplerOptHelper.tryGetSky(level, pos.add(0.01, 0.01, 0.01)));
         // Crossing any cell boundary, changing level, or a null position misses.
-        assertNull(SkyFogSamplerOptHelper.tryGetSky(11, new Vec3(1.07, 2.01, 3.01)));
-        assertNull(SkyFogSamplerOptHelper.tryGetSky(12, pos));
-        assertNull(SkyFogSamplerOptHelper.tryGetSky(11, null));
+        assertNull(SkyFogSamplerOptHelper.tryGetSky(level, new Vec3(1.07, 2.01, 3.01)));
+        assertNull(SkyFogSamplerOptHelper.tryGetSky(otherLevel, pos));
+        assertNull(SkyFogSamplerOptHelper.tryGetSky(level, null));
 
         Vec3 fogResult = new Vec3(0, 8, 0);
-        SkyFogSamplerOptHelper.storeFog(11, pos, 0.5f, fogResult);
+        SkyFogSamplerOptHelper.storeFog(level, pos, 0.5f, fogResult);
         // round(timeOfDay * 1024): 0.5001 stays in the 512 bucket; 0.5005 moves to 513.
-        assertSame(fogResult, SkyFogSamplerOptHelper.tryGetFog(11, pos, 0.5001f));
-        assertNull(SkyFogSamplerOptHelper.tryGetFog(11, pos, 0.5005f));
-        assertNull(SkyFogSamplerOptHelper.tryGetFog(12, pos, 0.5f));
+        assertSame(fogResult, SkyFogSamplerOptHelper.tryGetFog(level, pos, 0.5001f));
+        assertNull(SkyFogSamplerOptHelper.tryGetFog(level, pos, 0.5005f));
+        assertNull(SkyFogSamplerOptHelper.tryGetFog(otherLevel, pos, 0.5f));
 
         SkyFogSamplerOptHelper.reset();
-        assertNull(SkyFogSamplerOptHelper.tryGetSky(11, pos));
-        assertNull(SkyFogSamplerOptHelper.tryGetFog(11, pos, 0.5f));
+        assertNull(SkyFogSamplerOptHelper.tryGetSky(level, pos));
+        assertNull(SkyFogSamplerOptHelper.tryGetFog(level, pos, 0.5f));
     }
 
     @Test
@@ -239,15 +268,17 @@ class Wave5OptimizationsTest {
         Vec3 fogA = new Vec3(0, 1, 0);
         Vec3 fogB = new Vec3(0, 2, 0);
 
+        Object levelA = new Object();
+        Object levelB = new Object();
         AtomicBoolean done = new AtomicBoolean();
         Thread writer = new Thread(() -> {
             for (int i = 0; i < 20_000; i++) {
                 if ((i & 1) == 0) {
-                    SkyFogSamplerOptHelper.storeSky(7, posA, skyA);
-                    SkyFogSamplerOptHelper.storeFog(7, posA, 0.25f, fogA);
+                    SkyFogSamplerOptHelper.storeSky(levelA, posA, skyA);
+                    SkyFogSamplerOptHelper.storeFog(levelA, posA, 0.25f, fogA);
                 } else {
-                    SkyFogSamplerOptHelper.storeSky(8, posB, skyB);
-                    SkyFogSamplerOptHelper.storeFog(8, posB, 0.75f, fogB);
+                    SkyFogSamplerOptHelper.storeSky(levelB, posB, skyB);
+                    SkyFogSamplerOptHelper.storeFog(levelB, posB, 0.75f, fogB);
                 }
             }
             done.set(true);
@@ -258,19 +289,19 @@ class Wave5OptimizationsTest {
             // coordinate/result mix from two different stores. Holds for every interleaving
             // with one immutable holder per cache; no timing assumption is made here.
             while (!done.get()) {
-                Vec3 s = SkyFogSamplerOptHelper.tryGetSky(7, posA);
+                Vec3 s = SkyFogSamplerOptHelper.tryGetSky(levelA, posA);
                 if (s != null) {
                     assertSame(skyA, s);
                 }
-                s = SkyFogSamplerOptHelper.tryGetSky(8, posB);
+                s = SkyFogSamplerOptHelper.tryGetSky(levelB, posB);
                 if (s != null) {
                     assertSame(skyB, s);
                 }
-                Vec3 f = SkyFogSamplerOptHelper.tryGetFog(7, posA, 0.25f);
+                Vec3 f = SkyFogSamplerOptHelper.tryGetFog(levelA, posA, 0.25f);
                 if (f != null) {
                     assertSame(fogA, f);
                 }
-                f = SkyFogSamplerOptHelper.tryGetFog(8, posB, 0.75f);
+                f = SkyFogSamplerOptHelper.tryGetFog(levelB, posB, 0.75f);
                 if (f != null) {
                     assertSame(fogB, f);
                 }
@@ -373,14 +404,18 @@ class Wave5OptimizationsTest {
     void m45BiomeLookupCacheExactAndInvalidates() {
         com.atmmemopt.opt.tick.BiomeLookupOptHelper.invalidateAll();
         net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome> dummy = net.minecraft.core.Holder.direct(null);
-        assertNull(com.atmmemopt.opt.tick.BiomeLookupOptHelper.tryGet(1, 42L, 10, 64, -20));
-        com.atmmemopt.opt.tick.BiomeLookupOptHelper.store(1, 42L, 10, 64, -20, dummy);
-        assertSame(dummy, com.atmmemopt.opt.tick.BiomeLookupOptHelper.tryGet(1, 42L, 10, 64, -20));
+        Object manager = new Object();
+        Object otherManager = new Object();
+        assertNull(com.atmmemopt.opt.tick.BiomeLookupOptHelper.tryGet(manager, 42L, 10, 64, -20));
+        com.atmmemopt.opt.tick.BiomeLookupOptHelper.store(manager, 42L, 10, 64, -20, dummy);
+        assertSame(dummy, com.atmmemopt.opt.tick.BiomeLookupOptHelper.tryGet(manager, 42L, 10, 64, -20));
+        // A different BiomeManager instance must miss even with the same seed and coordinates.
+        assertNull(com.atmmemopt.opt.tick.BiomeLookupOptHelper.tryGet(otherManager, 42L, 10, 64, -20));
         // Different seed or coordinate must miss
-        assertNull(com.atmmemopt.opt.tick.BiomeLookupOptHelper.tryGet(1, 99L, 10, 64, -20));
-        assertNull(com.atmmemopt.opt.tick.BiomeLookupOptHelper.tryGet(1, 42L, 11, 64, -20));
+        assertNull(com.atmmemopt.opt.tick.BiomeLookupOptHelper.tryGet(manager, 99L, 10, 64, -20));
+        assertNull(com.atmmemopt.opt.tick.BiomeLookupOptHelper.tryGet(manager, 42L, 11, 64, -20));
         // Global O(1) invalidation clears cache
         com.atmmemopt.opt.tick.BiomeLookupOptHelper.invalidateAll();
-        assertNull(com.atmmemopt.opt.tick.BiomeLookupOptHelper.tryGet(1, 42L, 10, 64, -20));
+        assertNull(com.atmmemopt.opt.tick.BiomeLookupOptHelper.tryGet(manager, 42L, 10, 64, -20));
     }
 }

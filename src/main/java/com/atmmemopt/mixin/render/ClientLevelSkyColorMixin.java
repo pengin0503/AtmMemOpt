@@ -29,11 +29,13 @@ public class ClientLevelSkyColorMixin {
             CubicSampler.Vec3Fetcher fetcher,
             Operation<Vec3> original
     ) {
-        int levelId = System.identityHashCode(this);
-        Vec3 cached = SkyFogSamplerOptHelper.tryGetSky(levelId, pos);
+        // Key by the level reference itself; an identityHashCode collision across dimensions
+        // must never return another level's sky colour (audit M-03).
+        Object level = this;
+        Vec3 cached = SkyFogSamplerOptHelper.tryGetSky(level, pos);
         if (cached != null) {
             return cached;
         }
-        return SkyFogSamplerOptHelper.storeSky(levelId, pos, original.call(pos, fetcher));
+        return SkyFogSamplerOptHelper.storeSky(level, pos, original.call(pos, fetcher));
     }
 }

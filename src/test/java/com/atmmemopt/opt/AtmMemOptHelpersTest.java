@@ -199,6 +199,33 @@ class AtmMemOptHelpersTest {
     }
 
     @Test
+    void testInternArrayDoesNotMutateCallerAndReturnsCanonicalArray() {
+        ClimateParameterOptHelper.clearCache();
+
+        Climate.Parameter original0 = new Climate.Parameter(-1000L, 1000L);
+        Climate.Parameter original1 = new Climate.Parameter(-500L, 500L);
+        Climate.Parameter[] callerArray = new Climate.Parameter[]{original0, original1};
+        Climate.Parameter[] canonical = ClimateParameterOptHelper.internArray(callerArray);
+
+        assertNotSame(callerArray, canonical, "caller's array must never become the shared canonical array");
+        assertSame(original0, callerArray[0], "input array elements must not be replaced in place");
+        assertSame(original1, callerArray[1]);
+        assertEquals(original0, canonical[0], "returned array must contain the equal elements");
+        assertEquals(original1, canonical[1]);
+        assertSame(canonical[0], ClimateParameterOptHelper.intern(new Climate.Parameter(-1000L, 1000L)),
+                "the elements held by the canonical array must be the interned instances");
+
+        Climate.Parameter[] equalInput = new Climate.Parameter[]{
+                new Climate.Parameter(-1000L, 1000L),
+                new Climate.Parameter(-500L, 500L)
+        };
+        Climate.Parameter[] second = ClimateParameterOptHelper.internArray(equalInput);
+        assertSame(canonical, second, "an equal input must return the identical canonical array instance");
+        assertNotSame(equalInput, second);
+        ClimateParameterOptHelper.clearCache();
+    }
+
+    @Test
     void testBakedQuadVertexDefensiveCopyQuadInterningAndGcEviction() throws Exception {
         BakedQuadOptHelper.clearCache();
 

@@ -29,7 +29,7 @@ public class BiomeManagerCacheMixin {
             return;
         }
         Holder<Biome> cached = BiomeLookupOptHelper.tryGet(
-                System.identityHashCode(this),
+                this,
                 this.biomeZoomSeed,
                 pos.getX(),
                 pos.getY(),
@@ -48,7 +48,7 @@ public class BiomeManagerCacheMixin {
         Holder<Biome> result = cir.getReturnValue();
         if (result != null) {
             BiomeLookupOptHelper.store(
-                    System.identityHashCode(this),
+                    this,
                     this.biomeZoomSeed,
                     pos.getX(),
                     pos.getY(),
