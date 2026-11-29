@@ -4,6 +4,7 @@ import com.atmmemopt.command.AtmMemOptCommands;
 import com.atmmemopt.command.AtmMemOptServerCommands;
 import com.atmmemopt.config.AtmMemOptConfig;
 import com.atmmemopt.diag.NativeImageTracker;
+import com.atmmemopt.mixin.AtmMemOptMixinPlugin;
 import com.atmmemopt.opt.climate.ClimateParameterOptHelper;
 import com.atmmemopt.opt.enchant.ItemEnchantmentsOptHelper;
 import com.atmmemopt.opt.font.FontNativeImageHelper;
@@ -76,7 +77,10 @@ public class AtmMemOpt {
         KubeJsSkipLogFilter.install();
 
         // M38b: install targeted startup/reload log-spam filter early to cut disk I/O.
-        StartupLogSpamFilter.install();
+        // M-06: applied directly (no mixin), so register it for status like mixin modules.
+        if (StartupLogSpamFilter.install()) {
+            AtmMemOptMixinPlugin.recordDirectlyApplied("M38b");
+        }
 
         modContainer.registerConfig(ModConfig.Type.COMMON, AtmMemOptConfig.SPEC, "atmmemopt-common.toml");
 
@@ -86,6 +90,10 @@ public class AtmMemOpt {
         ParallelJsonReloadHelper.refreshConfig();
         AetherOptHelper.refreshConfig();
         RegionCompressionOptHelper.applyConfiguredMode();
+        // M-06: M38a is applied by a helper rather than a mixin; reflect that in [IO] status.
+        if (RegionCompressionOptHelper.isApplied()) {
+            AtmMemOptMixinPlugin.recordDirectlyApplied("M38a");
+        }
 
         // Event-driven JVM low-memory guard: auto-purges bounded caches under high heap pressure.
         com.atmmemopt.opt.memory.MemoryPressureGuard.install(AtmMemOpt::purgeBoundedCachesOnMemoryPressure);
@@ -135,7 +143,13 @@ public class AtmMemOpt {
         com.atmmemopt.opt.tick.BiomeLookupOptHelper.invalidateAll();
         RecipeMemoizationHelper.clearCache();
         RecipeParallelDecodeHelper.resetDiag();
+        // m-11: canonicals that otherwise survive until TagsUpdatedEvent / memory pressure
+        // must not outlive a world either (logout -> relogin can change registry contents).
+        VoxelShapeOptHelper.clearWeakCaches();
         if (FMLEnvironment.dist == Dist.CLIENT) {
+            BakedQuadOptHelper.clearCache();
+            JeiTypedItemStackOptHelper.clearCache();
+            JeiFuelRecipeCacheHelper.clearCache();
             LightTextureOptHelper.reset();
             SkyFogSamplerOptHelper.reset();
             if (ModList.get().isLoaded("jei")) {

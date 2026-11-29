@@ -202,6 +202,42 @@ class DataComponentPatchOptHelperTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void deadIdentityPartInMultiPatchKeyIsDrained() throws Exception {
+        DataComponentPatchOptHelper.clearCache();
+        Field cacheField = DataComponentPatchOptHelper.class.getDeclaredField("CACHE");
+        cacheField.setAccessible(true);
+        ConcurrentHashMap<Object, Object> cache = (ConcurrentHashMap<Object, Object>) cacheField.get(null);
+        long bytesBefore = DataComponentPatchOptHelper.getEstimatedKeyBytes();
+
+        DataComponentType<Holder<String>> t1 = DataComponentType.<Holder<String>>builder()
+                .persistent(Codec.STRING.xmap(Holder::direct, Holder::value)).build();
+        DataComponentType<Holder<String>> t2 = DataComponentType.<Holder<String>>builder()
+                .persistent(Codec.STRING.xmap(Holder::direct, Holder::value)).build();
+        DataComponentPatch patch = DataComponentPatch.builder()
+                .set(t1, Holder.direct("first"))
+                .set(t2, Holder.direct("second"))
+                .build();
+        DataComponentPatchOptHelper.intern(patch);
+        assertEquals(1, cache.size());
+        Object key = cache.keySet().iterator().next();
+        assertEquals("MultiPatchKey", key.getClass().getSimpleName());
+
+        Field valuesField = key.getClass().getDeclaredField("values");
+        valuesField.setAccessible(true);
+        Object[] values = (Object[]) valuesField.get(key);
+        WeakReference<?> part = (WeakReference<?>) values[0];
+        assertTrue(part.enqueue(), "identity-mode parts must be registered with the key-part queue");
+
+        Method drain = DataComponentPatchOptHelper.class.getDeclaredMethod("drainQueue");
+        drain.setAccessible(true);
+        drain.invoke(null);
+        assertEquals(0, cache.size(), "a dead key part must evict its exact patch entry");
+        assertEquals(bytesBefore, DataComponentPatchOptHelper.getEstimatedKeyBytes());
+        DataComponentPatchOptHelper.clearCache();
+    }
+
+    @Test
     void testUnsafeAndOverBudgetPatchesAreNotInterned() throws Exception {
         DataComponentPatchOptHelper.clearCache();
         int sizeBefore = DataComponentPatchOptHelper.getCacheSize();

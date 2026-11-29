@@ -212,7 +212,7 @@ public final class AtmMemOptConfig {
                 .defineInRange("irisAutoPurgeDelaySeconds", 30, 0, 600);
 
         ENABLE_NATIVE_IMAGE_DIAGNOSTICS = builder
-                .comment("Module 5: Track NativeImage allocation stack traces and close() calls for /atmmemopt diag nativeimage. Default OFF due to stack-capture overhead. Requires restart (mixin toggle read at startup).")
+                .comment("Module 5: Track NativeImage allocation stack traces and close() calls for /atmmemopt diag nativeimage. Default OFF due to stack-capture overhead. EARLY-READ FLAG: the mixin plugin reads this value directly from atmmemopt-common.toml before the ModConfigSpec is loaded; changing it in-game/GUI has no effect until restart.")
                 .define("enableNativeImageDiagnostics", false);
 
         NATIVE_IMAGE_DIAG_MAX_SITES = builder
@@ -337,7 +337,7 @@ public final class AtmMemOptConfig {
                 .define("enableEntityDistanceCulling", true);
 
         ENABLE_NAMEPLATE_CULLING = builder
-                .comment("Module 9d: Independently cull distant non-player nameplates (default 32 blocks, tightened when entityCullingDistance is smaller). Requires restart (mixin toggle read at startup).")
+                .comment("Module 9d: Independently cull distant non-player nameplates (default 32 blocks, tightened when entityCullingDistance is smaller). EARLY-READ FLAG: the mixin plugin reads this value directly from atmmemopt-common.toml before the ModConfigSpec is loaded; changing it in-game/GUI has no effect until restart.")
                 .define("enableNameplateCulling", true);
 
         ENTITY_CULLING_DISTANCE = builder
@@ -646,7 +646,7 @@ public final class AtmMemOptConfig {
                 .define("enableOracleIndexLazyEmbeddings", true);
 
         ENABLE_BIOME_LOOKUP_CACHE = builder
-                .comment("Module 45 ([CPU]): Exact 16-entry direct-mapped ThreadLocal cache on BiomeManager#getBiome(BlockPos) to avoid repeated 8-corner 3D Voronoi calculations for identical coordinates. Requires restart (mixin toggle read at startup).")
+                .comment("Module 45 ([CPU]): Exact 16-entry direct-mapped ThreadLocal cache on BiomeManager#getBiome(BlockPos) to avoid repeated 8-corner 3D Voronoi calculations for identical coordinates. EARLY-READ FLAG: the mixin plugin reads this value directly from atmmemopt-common.toml before the ModConfigSpec is loaded; changing it in-game/GUI has no effect until restart.")
                 .define("enableBiomeLookupCache", true);
 
         builder.pop();
@@ -666,6 +666,9 @@ public final class AtmMemOptConfig {
 
     /**
      * Reads a boolean toggle directly from config/atmmemopt-common.toml during early Mixin loading.
+     * Mixins must decide before the spec exists, so for early-only toggles (including
+     * enableNativeImageDiagnostics, enableNameplateCulling and enableBiomeLookupCache)
+     * this file value - not the ModConfigSpec value - is authoritative until a restart.
      */
     public static boolean getEarlyBoolean(String key, boolean defaultValue) {
         Map<String, String> values = loadEarlyValues();

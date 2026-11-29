@@ -46,12 +46,15 @@ public final class VoxelShapeOptHelper {
 
     private static final ConcurrentHashMap<Object, DoubleArrayList> DOUBLE_LIST_CACHE = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<DiscreteKey, KeyedDiscreteRef> DISCRETE_CACHE = new ConcurrentHashMap<>();
-    // Cheap allocation-free probe: a shared weak ref for shapes with the same bounds/bit hash.
-    private static final ConcurrentHashMap<Integer, KeyedDiscreteRef> DISCRETE_PROBE_CACHE = new ConcurrentHashMap<>();
+    // Two-slot allocation-free probe: a colliding shape can displace the older entry
+    // instead of being pinned out of the probe path for the referent's whole lifetime.
+    private static final ProbeSlotCache<BitSetDiscreteVoxelShape, KeyedDiscreteRef> DISCRETE_PROBE_CACHE =
+            new ProbeSlotCache<>();
     private static final ReferenceQueue<BitSetDiscreteVoxelShape> DISCRETE_QUEUE = new ReferenceQueue<>();
     private static final ConcurrentHashMap<ShapeKey, KeyedShapeRef> SHAPE_CACHE = new ConcurrentHashMap<>();
-    // Allocation-free probe for ArrayVoxelShape: avoids storage.toLongArray() + ShapeKey on hot hits and cap-rejects.
-    private static final ConcurrentHashMap<Integer, KeyedShapeRef> SHAPE_PROBE_CACHE = new ConcurrentHashMap<>();
+    // Allocation-free two-slot probe for ArrayVoxelShape: avoids storage.toLongArray()
+    // and ShapeKey on hot hits, and never lets one colliding shape monopolize the slot.
+    private static final ProbeSlotCache<ArrayVoxelShape, KeyedShapeRef> SHAPE_PROBE_CACHE = new ProbeSlotCache<>();
     private static final ReferenceQueue<ArrayVoxelShape> SHAPE_QUEUE = new ReferenceQueue<>();
     private static final ConcurrentHashMap<CubeKey, KeyedCubeRef> CUBE_CACHE = new ConcurrentHashMap<>();
     private static final ReferenceQueue<VoxelShape> CUBE_QUEUE = new ReferenceQueue<>();
@@ -322,10 +325,7 @@ public final class VoxelShapeOptHelper {
             return new KeyedShapeRef(k, avs, SHAPE_QUEUE, probe);
         });
         if (stored != null && stored.get() == avs) {
-            KeyedShapeRef current = SHAPE_PROBE_CACHE.get(probe);
-            if (current == null || current.get() == null) {
-                SHAPE_PROBE_CACHE.put(probe, stored);
-            }
+            SHAPE_PROBE_CACHE.put(stored);
         }
         return resultHolder[0];
     }
@@ -502,13 +502,9 @@ public final class VoxelShapeOptHelper {
             resultHolder[0] = bsd;
             return new KeyedDiscreteRef(k, bsd, DISCRETE_QUEUE, probe);
         });
-        // Only replace a stale/missing probe entry; a live probe for a different shape
-        // (hash collision) must keep pointing at its own exact-match cache ref.
+        // Two slots keep a colliding live probe available; the newest entry takes slot A.
         if (stored != null && stored.get() == bsd) {
-            KeyedDiscreteRef current = DISCRETE_PROBE_CACHE.get(probe);
-            if (current == null || current.get() == null) {
-                DISCRETE_PROBE_CACHE.put(probe, stored);
-            }
+            DISCRETE_PROBE_CACHE.put(stored);
         }
         return resultHolder[0];
     }
@@ -582,7 +578,7 @@ public final class VoxelShapeOptHelper {
         while ((ref = DISCRETE_QUEUE.poll()) != null) {
             KeyedDiscreteRef keyed = (KeyedDiscreteRef) ref;
             DISCRETE_CACHE.remove(keyed.key, keyed);
-            DISCRETE_PROBE_CACHE.remove(keyed.probe, keyed);
+            DISCRETE_PROBE_CACHE.remove(keyed);
         }
     }
 
@@ -601,7 +597,7 @@ public final class VoxelShapeOptHelper {
             if (SHAPE_CACHE.remove(keyed.key, keyed)) {
                 SHAPE_DRAINED.increment();
             }
-            SHAPE_PROBE_CACHE.remove(keyed.probe, keyed);
+            SHAPE_PROBE_CACHE.remove(keyed);
         }
     }
 
@@ -691,17 +687,15 @@ public final class VoxelShapeOptHelper {
         return cachedCoordListMaxLength;
     }
 
-    private static final class KeyedDiscreteRef extends WeakReference<BitSetDiscreteVoxelShape> {
+    private static final class KeyedDiscreteRef extends ProbeSlotCache.Entry<BitSetDiscreteVoxelShape> {
         final DiscreteKey key;
-        final int probe;
 
         KeyedDiscreteRef(
                 DiscreteKey key, BitSetDiscreteVoxelShape referent,
                 ReferenceQueue<BitSetDiscreteVoxelShape> queue, int probe
         ) {
-            super(referent, queue);
+            super(referent, queue, probe);
             this.key = key;
-            this.probe = probe;
         }
     }
 
@@ -818,14 +812,12 @@ public final class VoxelShapeOptHelper {
         }
     }
 
-    private static final class KeyedShapeRef extends WeakReference<ArrayVoxelShape> {
+    private static final class KeyedShapeRef extends ProbeSlotCache.Entry<ArrayVoxelShape> {
         final ShapeKey key;
-        final int probe;
 
         KeyedShapeRef(ShapeKey key, ArrayVoxelShape referent, ReferenceQueue<ArrayVoxelShape> queue, int probe) {
-            super(referent, queue);
+            super(referent, queue, probe);
             this.key = key;
-            this.probe = probe;
         }
     }
 

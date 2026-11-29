@@ -17,20 +17,17 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.stream.Stream;
 
 /**
  * Module 35: in-JVM memoization of decoded vanilla recipes.
@@ -55,6 +52,8 @@ public final class RecipeMemoizationHelper {
     }
 
     private static final LinkedHashMap<String, Cached> CACHE = new LinkedHashMap<>();
+    /** M-11: snapshot-guarded digest; CACHE itself and its locking are unchanged. */
+    private static final ScriptDigestCache SCRIPT_DIGEST = new ScriptDigestCache();
     private static final AtomicLong HITS = new AtomicLong();
     private static final AtomicLong MISSES = new AtomicLong();
     private static final AtomicLong STORES = new AtomicLong();
@@ -182,20 +181,10 @@ public final class RecipeMemoizationHelper {
             return "absent";
         }
         Path dir = FMLPaths.GAMEDIR.get().resolve("kubejs").resolve("server_scripts");
-        if (!Files.isDirectory(dir)) {
-            return "empty";
-        }
-        try (Stream<Path> files = Files.walk(dir)) {
-            List<Path> sorted = files.filter(Files::isRegularFile).sorted(Comparator.comparing(Path::toString)).toList();
-            MessageDigest md = newDigest();
-            digest(md, "files=" + sorted.size());
-            for (Path file : sorted) {
-                digest(md, dir.relativize(file).toString().replace('\\', '/'));
-                byte[] bytes = Files.readAllBytes(file);
-                md.update(intBytes(bytes.length));
-                md.update(bytes);
-            }
-            return hex(md.digest());
+        try {
+            // Unchanged tree: reuse the previous digest string. Any add/remove/resize/mtime
+            // change recomputes with the original algorithm (ScriptDigestCache.computeDigest).
+            return SCRIPT_DIGEST.digest(dir);
         } catch (IOException | RuntimeException e) {
             LOGGER.warn("[AtmMemOpt] M35: cannot hash KubeJS server scripts; memoization disabled.", e);
             return null;

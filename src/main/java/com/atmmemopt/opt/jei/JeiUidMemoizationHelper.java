@@ -37,7 +37,13 @@ public final class JeiUidMemoizationHelper {
     public static final int PATH_TYPED = 1;
 
     private static final int DEFAULT_MAX_ENTRIES = 65536;
-    private static final int MAX_DISTINCT_UIDS = 1_000_000;
+    /**
+     * Staged C-05: the distinct-UID set holds strong UID references during JEI registration.
+     * ATM10 observations are ~95k distinct UIDs, so 262,144 leaves ample headroom while
+     * cutting the worst-case retained set by ~4x. Exact counting and the truncated flag
+     * behaviour are unchanged.
+     */
+    private static final int MAX_DISTINCT_UIDS = 262_144;
 
     private static final ConcurrentMap<JeiUidCacheKey, ValueRef> CACHE = new ConcurrentHashMap<>();
     private static final ReferenceQueue<Object> STALE = new ReferenceQueue<>();

@@ -1,6 +1,9 @@
 package com.atmmemopt.opt.jei;
 
+import mezz.jei.api.ingredients.subtypes.UidContext;
 import org.junit.jupiter.api.Test;
+
+import java.lang.reflect.Field;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -68,5 +71,25 @@ class JeiUidCacheKeyTest {
         JeiUidCacheKey key = new JeiUidCacheKey(STACK, item, "components", 5, "ctx");
         int before = key.hashCode();
         assertEquals(before, key.hashCode());
+    }
+
+    @Test
+    void stagedDistinctUidCapKeepsExactCountingBelowTheCap() throws Exception {
+        Field cap = JeiUidMemoizationHelper.class.getDeclaredField("MAX_DISTINCT_UIDS");
+        cap.setAccessible(true);
+        assertEquals(262_144, cap.getInt(null), "C-05 staged cap must be 262,144 strong UIDs");
+
+        JeiUidMemoizationHelper.resetDiag();
+        try {
+            JeiUidMemoizationHelper.beginRegistration();
+            for (int i = 0; i < 100; i++) {
+                JeiUidMemoizationHelper.recordDirect(UidContext.Ingredient, new Object());
+            }
+            assertEquals(100, JeiUidMemoizationHelper.getDistinctIngredientUids());
+            assertFalse(JeiUidMemoizationHelper.isTruncated(), "no truncation below the cap");
+        } finally {
+            JeiUidMemoizationHelper.endRegistration();
+            JeiUidMemoizationHelper.resetDiag();
+        }
     }
 }

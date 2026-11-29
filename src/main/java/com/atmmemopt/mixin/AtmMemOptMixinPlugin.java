@@ -81,6 +81,11 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
         return effective;
     }
 
+    /** M-06: register a module applied directly by a helper/constructor (no mixin hook). */
+    public static void recordDirectlyApplied(String moduleId) {
+        recordAndReturn(moduleId, true);
+    }
+
     @Override
     public void onLoad(String mixinPackage) {
         LOGGER.info("AtmMemOptMixinPlugin loaded for package {}", mixinPackage);
@@ -121,7 +126,9 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
             return recordAndReturn("M4", isModPresent("iris") && AtmMemOptConfig.getEarlyBoolean("enableIrisShaderCachePurge", true));
         }
 
-        // Module 5: NativeImage diagnostics (default OFF)
+        // Module 5: NativeImage diagnostics (default OFF). EARLY-READ FLAG: read straight
+        // from the config file here because mixins must decide before the spec loads;
+        // the ModConfigSpec value is not consulted, so a change requires a restart.
         if (relative.startsWith("diag.")) {
             boolean enabled = AtmMemOptConfig.getEarlyBoolean("enableNativeImageDiagnostics", false);
             if (enabled && relative.equals("diag.NativeImageDiagMixin")) {
@@ -175,6 +182,8 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
         }
         // Nameplate culling has its own toggle so users can keep entity culling while
         // leaving all nameplates visible (default ON to preserve existing behaviour).
+        // EARLY-READ FLAG: this value comes from the config file here (before the spec
+        // loads) because the mixin must decide now; spec/GUI edits require a restart.
         if (relative.equals("render.EntityRendererNameTagMixin")) {
             return recordAndReturn("M9d", AtmMemOptConfig.getEarlyBoolean("enableEntityDistanceCulling", true)
                     && AtmMemOptConfig.getEarlyBoolean("enableNameplateCulling", true));
@@ -244,7 +253,9 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
             return recordAndReturn("M41", AtmMemOptConfig.getEarlyBoolean("enableEntityPushThrottling", true));
         }
 
-        // Module 45 ([CPU]): Exact 16-entry ThreadLocal BiomeManager#getBiome cache
+        // Module 45 ([CPU]): Exact 16-entry ThreadLocal BiomeManager#getBiome cache.
+        // EARLY-READ FLAG: file value is read here before the spec exists; the spec value
+        // is not used for this mixin toggle until the next restart.
         if (relative.equals("tick.BiomeManagerCacheMixin")) {
             return recordAndReturn("M45", AtmMemOptConfig.getEarlyBoolean("enableBiomeLookupCache", true));
         }

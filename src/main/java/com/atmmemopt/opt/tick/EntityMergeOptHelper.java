@@ -127,7 +127,13 @@ public final class EntityMergeOptHelper {
         }
         LevelCollisionProbe probe = LEVEL_PROBE.get();
         probe.level = level;
-        return isSegmentBlocked(probe, x0, y0, z0, x1, y1, z1);
+        try {
+            return isSegmentBlocked(probe, x0, y0, z0, x1, y1, z1);
+        } finally {
+            // PR#34 HIGH follow-up: never let a pooled thread pin an unloaded Level
+            // between server stop and the next merge check.
+            probe.level = null;
+        }
     }
 
     /**
