@@ -158,7 +158,8 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
             return recordAndReturn("M8b", isModPresent("jeistuff") && AtmMemOptConfig.getEarlyBoolean("enableJeiStuffSkipLootScan", true));
         }
         if (relative.equals("startup.SimpleReloadInstanceMixin")) {
-            boolean reloadProfiler = AtmMemOptConfig.getEarlyBoolean("enableReloadProfiler", true);
+            // M8c is a diagnostic (default OFF), kept in sync with the ModConfigSpec default.
+            boolean reloadProfiler = AtmMemOptConfig.getEarlyBoolean("enableReloadProfiler", false);
             // M25 reuses this mixin's points; it is only recorded as applied when both its
             // own toggle and the M8c mixin gate are on (fail closed).
             if (reloadProfiler && AtmMemOptConfig.getEarlyBoolean("enableReloadArtifactAudit", false)) {
@@ -205,7 +206,8 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
 
         // Module 11: PalettedContainer ThreadingDetector optimization
         if (relative.startsWith("chunk.")) {
-            return recordAndReturn("M11", AtmMemOptConfig.getEarlyBoolean("enablePalettedContainerOpt", true));
+            // Default OFF: vanilla ThreadingDetector is the safer concurrency guard.
+            return recordAndReturn("M11", AtmMemOptConfig.getEarlyBoolean("enablePalettedContainerOpt", false));
         }
 
         // Module 12: ResourceLocation interning

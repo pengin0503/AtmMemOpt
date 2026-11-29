@@ -1,6 +1,6 @@
 # AtmMemOpt 引き継ぎドキュメント (`docs/handoff.md`)
 
-- **最終更新:** 2026-11-27
+- **最終更新:** 2026-11-27（Wave 9 デフォルト設定更新: 2026-11-30）
 - **対象環境:** Minecraft 1.21.1 / NeoForge 21.1.266 / Java 21（ATM10 環境向け）
 - **依存Mod解決:** デフォルトで Modrinth Maven / CurseMaven から `compileOnly` 解決（ローカル Mod フォルダを使う場合は `-Patm10_mods_dir=<path-to-ATM10-mods>` を指定）
 - **最新ステータス:** Phase 8/9 実装済み ＋ コードレビュー全17件修正反映済み
@@ -36,13 +36,13 @@ $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
 | **M7** | `VoxelShape` / `DoubleArrayList` / `BitSetDiscreteVoxelShape` 重複排除 | バニラ (`ArrayVoxelShape`, `Shapes`) | `DoubleArrayList` を `[0,1]` / `[0,0.5]` / `[0.5,1]` / `[0,0.5,1]` のゼロアロケーション高速パス＋要素数 2〜4 用プリミティブキーで共有。Phase 5 で内部の `BitSetDiscreteVoxelShape` 共有（上限 16,384）を追加。`ArrayVoxelShape` 本体は `voxelShapeMaxCacheEntries`（デフォルト 32,768）上限＋ `ReferenceQueue` で CHM 肥大化を防止。 | Phase 5 強化済 |
 | **M8a** | JEI 検索フィルタ並列構築 ＆ `TOOLTIPS` 遅延化 | `jei` (`ElementSearch`, `ElementPrefixParser`) | `NAMES_AND_ALIASES`, `MOD_NAMES`, `TAGS`, `IDENTIFIERS` をワーカースレッドで並列構築（例外時はメインスレッドへフォールバック）。`COLORS`, `CREATIVE_TABS`, `TOOLTIPS` はメインスレッド維持。`jeiLazyTooltipIndex = true` で起動時の 15.9秒 `TOOLTIPS` 構築を初回 `#` 検索時まで遅延。 | 実機検証済（15.9s→0.8s） |
 | **M8b** | JEIStuff ルート走査スキップ | `jeistuff` (`LootRecipes`) | ワールド入室時の 2,595 ルートテーブル同期走査（5.9秒）をスキップ。 | 実機検証済（-5.9s） |
-| **M8c** | リソース＆データパック読み込み計測ログ | バニラ (`SimpleReloadInstance`) | `SimpleReloadInstance#of` 内のコンストラクタを `@WrapOperation` でラップ（`ThreadLocal` 不使用）。リロード完了時に Top 10 の `prepare` / `apply` 所要時間（ms）をログ出力。 | 実機検証済 |
+| **M8c** | リソース＆データパック読み込み計測ログ | バニラ (`SimpleReloadInstance`) | `SimpleReloadInstance#of` 内のコンストラクタを `@WrapOperation` でラップ（`ThreadLocal` 不使用）。リロード完了時に Top 10 の `prepare` / `apply` 所要時間（ms）をログ出力。**既定OFF**（Wave 9）: 診断専用で最適化ではなく、全リロードリスナーをラップするため。 | 実機検証済 |
 | **M9a** | BlockEntityRenderer (BER) 距離カリング | バニラ (`BlockEntityRenderDispatcher`) | カメラ距離 `berCullingDistance`（デフォルト 48ブロック）超の BER 描画をゼロアロケーション距離判定でスキップ。Phase 5 で Config リロード即時反映（距離・ホワイトリスト再評価）と `/atmmemopt diag ber` 診断集計を追加。 | 実機検証済＋Phase 5 強化 |
 | **M9b** | 非アクティブ時 FPS 制限 | バニラ (`Minecraft#getFramerateLimit`) | `!windowActive` 時に `unfocusedFpsLimit`（デフォルト 15 FPS）へ上限を制限。 | 実機検証済 |
 | **M9c** | パーティクル距離カリング ＆ 非アクティブ抑制 | バニラ (`ParticleEngine`) | `createParticle` 冒頭でカメラ距離 `particleCullingDistance`（デフォルト 48ブロック）超または非アクティブ時のパーティクル生成をアロケーション前にスキップ。Config ホットリロード対応。 | Phase 6 実装済（未実機テスト） |
 | **M9d** | エンティティ描画距離カリング | バニラ (`EntityRenderDispatcher`) | `shouldRender` 冒頭でゼロアロケーション距離カリング（一般 64 / `ItemEntity` 32 / `ExperienceOrb` 24 ブロック）。プレイヤー・ボス・`noCulling`・Config ホワイトリストを自動除外。`/atmmemopt diag entity` 診断付き。 | Phase 6 実装済（未実機テスト） |
 | **M10** | `DataComponentPatch` インターン化 & CoW マップ共有 | バニラ (`DataComponentPatch`, `DataComponentPatch$Builder`, `PatchedDataComponentMap`) | `CODEC` / `STREAM_CODEC` / `Builder#build()` / `forget()` / `asPatch()` をフックし、不変の `DataComponentPatch`（1エントリ専用 `SinglePatchKey` 高速パス＋上限 65,536 の弱参照キャッシュ）を共有。`asPatch()` 時は `PatchedDataComponentMap.patch` も共有マップへ `copyOnWrite = true` で差し替え（`invasiveopts` と完全互換）。`LoggingOut` / `ServerStoppedEvent` / `TagsUpdatedEvent` で自動クリア。 | Phase 5 実装済（未実機テスト） |
-| **M11** | `PalettedContainer` `ThreadingDetector` 共有・no-op 化 | バニラ (`PalettedContainer`, `ThreadingDetector`) | 全コンストラクタの `new ThreadingDetector("PalettedContainer")` を単一共有 no-op インスタンスへ差し替え、`acquire()` / `release()` のロック負荷を削減（`ThreadingDetectorMixin` で直接呼び出し時の安全網も実装）。 | Phase 5 実装済（未実機テスト） |
+| **M11** | `PalettedContainer` `ThreadingDetector` 共有・no-op 化 | バニラ (`PalettedContainer`, `ThreadingDetector`) | 全コンストラクタの `new ThreadingDetector("PalettedContainer")` を単一共有 no-op インスタンスへ差し替え、`acquire()` / `release()` のロック負荷を削減（`ThreadingDetectorMixin` で直接呼び出し時の安全網も実装）。**既定OFF**（Wave 9）: バニラの並行アクセス検出を無効化する安全トレードオフで、ATM10 セッションで効果は未測定（監査結論 REMOVE-or-DEFAULT-OFF）。 | Phase 5 実装済（未実機テスト） |
 | **M12** | `ResourceLocation` 重複排除 ＆ `namespace` インターン化 | バニラ (`ResourceLocation`) | コンストラクタで `namespace` をインターン（`"minecraft"` はゼロアロケーション定数返却）、ファクトリ全経路で `ResourceLocation` 本体を弱参照キャッシュ（上限 131,072）により重複排除。 | Phase 5 実装済（未実機テスト） |
 | **M13/18** | `Biome.Climate$Parameter` & `Parameter[]` インターン化 | バニラ (`Climate$Parameter`, `Climate$RTree$Node`) | `CODEC` / `point()` / `span()` で生成される不変レコード `Climate.Parameter(min, max)` および RTree ノードの `Climate.Parameter[]` を弱参照キャッシュ（各上限 32,768）で共有。 | Phase 8 強化済（未実機テスト） |
 | **M14** | `SpriteContents` 静止ミップマップ `NativeImage` 解放 | バニラ (`SpriteContents`) | 静止スプライト（`animatedTexture == null`）の GPU アトラス転送（`uploadFirstFrame` 内 `upload`）完了直後に `byMipLevel[1..N]` の `NativeImage` を `close()` して配列を 1 要素へ縮小（`originalImage` level 0 は維持）。 | Phase 7 実装済（未実機テスト） |
@@ -90,7 +90,7 @@ enableJeiParallelFilter = true         # M8a
 jeiLazyTooltipIndex = true             # M8a (初回 '#' 検索時まで遅延構築)
 jeiSkipTooltipIndex = false            # M8a (完全スキップ)
 enableJeiStuffSkipLootScan = true      # M8b
-enableReloadProfiler = true            # M8c
+enableReloadProfiler = false           # M8c (診断のみ・既定OFF・全リロードリスナーをラップ)
 enableBerDistanceCulling = true        # M9a
 berCullingDistance = 48                # M9a
 berCullingWhitelist = [ ... ]          # M9a (Beacon/EndGateway/Mekanism/Reactors/IE/Create等)
@@ -106,7 +106,7 @@ xpOrbCullingDistance = 24              # M9d
 entityCullingWhitelist = [ ... ]       # M9d (Create/Boss/Dragon/Wither/Cataclysm等)
 enableDataComponentPatchOpt = true     # M10
 dataComponentPatchMaxCacheEntries = 65536 # M10
-enablePalettedContainerOpt = true      # M11
+enablePalettedContainerOpt = false     # M11 (既定OFF・バニラの ThreadingDetector を維持)
 enableResourceLocationOpt = true       # M12
 resourceLocationMaxCacheEntries = 131072  # M12
 enableClimateParameterOpt = true       # M13/18
@@ -126,7 +126,13 @@ plainStyleMaxCacheEntries = 65536      # M22
 enableFontNativeImageRelease = false   # M24 (診断のみ・既定OFF・解放処理なし)
 enableReloadArtifactAudit = false      # M25 (診断のみ・既定OFF・M8c 有効が前提)
 enableModelBakeryCleanup = false       # M26 (監査のみ・既定OFF・cleanup 未実装)
+enableJeiUidMemoization = true         # M33
+jeiUidCacheMaxEntries = 262144         # M33 (Wave 9: 2026-11-29 セッションで distinct UID Ingredient 91,645 / Recipe 95,611、旧上限 65536 を超過)
+enableJeiParallelAddRecipes = true     # M34
+jeiParallelCategoryAllowlist = "minecraft,farmersdelight,create,botanypots,xycraft_machines,irons_spellbooks,silentgear,generatorgalore,industrialforegoing,mekanism,ae2,enderio,immersiveengineering" # M34 (Wave 9: PR #32 で 137 カテゴリ監査済みの13名前空間、unsafe 25 カテゴリはコードで block)
 ```
+
+> **Wave 9 のデフォルト変更:** M8c は診断（全リスナーラップ）なので M5/M24/M25/M26/M31 と同様に既定OFF。M11 はバニラの `ThreadingDetector` を no-op 化する安全トレードオフで効果未測定のため既定OFF。M33 は実測 distinct UID 約 95k に対応するため 65536 → 262144（Wave 7b の distinct-tracker 上限と同値）。M34 は PR #32 で監査済みの13名前空間をデフォルトとし、リスト外は逐次実行、unsafe 25 カテゴリはコード側で block する。
 
 ---
 

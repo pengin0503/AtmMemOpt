@@ -23,13 +23,13 @@ AtmMemOpt reduces heap pressure and GC churn in a large modpack by interning / s
 | M7 | Vanilla (`VoxelShape`) | Deduplicates `DoubleArrayList` / `BitSetDiscreteVoxelShape` / `ArrayVoxelShape`; shape cache capped at 32,768 entries with `ReferenceQueue` eviction |
 | M8a | JEI | Parallel search-filter index build; `TOOLTIPS` index deferred to the first `#` search (measured 15.9 s → 0.8 s) |
 | M8b | JEIStuff | Skips the 2,595-entry loot-table scan on world join (~5.9 s saved) |
-| M8c | Vanilla reload | Logs the top 10 slowest resource/data-pack reload listeners |
+| M8c | Vanilla reload | Diagnostic (default OFF): logs the top 10 slowest resource/data-pack reload listeners; not an optimization, wraps every reload listener |
 | M9a | Vanilla rendering | Distance-culls BlockEntityRenderer beyond 48 blocks (large multiblocks whitelisted, config hot-reload & `/atmmemopt diag ber` included) |
 | M9b | Vanilla client | Caps FPS at 15 while the window is unfocused |
 | M9c | Vanilla particles | Distance-culls particle spawning beyond 48 blocks (before allocation) and suppresses new particles while unfocused |
 | M9d | Vanilla entities | Distance-culls non-whitelisted entities (64 blocks general / 32 blocks `ItemEntity` / 24 blocks `ExperienceOrb`; players, bosses, `noCulling` auto-excluded) |
 | M10 | Vanilla (`DataComponentPatch`) | Interns immutable `DataComponentPatch` instances (single-entry fast path + bounded weak cache) and shares backing `Reference2ObjectMap` copy-on-write on `asPatch()` |
-| M11 | Vanilla (`PalettedContainer`) | Replaces per-container `ThreadingDetector` (`Semaphore` + `ReentrantLock`) with a shared no-op detector |
+| M11 | Vanilla (`PalettedContainer`) | Replaces per-container `ThreadingDetector` (`Semaphore` + `ReentrantLock`) with a shared no-op detector (default OFF: unmeasured safety trade-off; vanilla behaviour is safer) |
 | M12 | Vanilla (`ResourceLocation`) | Interns `namespace` strings (zero-alloc `"minecraft"` fast path) and deduplicates `ResourceLocation` instances in a bounded weak cache |
 | M13/18 | Vanilla (`Climate.Parameter` / `RTree`) | Interns immutable `Biome` `Climate.Parameter(min, max)` instances and `Climate.Parameter[]` parameter-space arrays |
 | M14 | Vanilla (`SpriteContents`) | Closes and drops static sprite mipmap `NativeImage` levels (1..N) after GPU atlas upload (keeps `originalImage` level 0 intact) |
@@ -66,7 +66,7 @@ Server / OP commands (permission level 2):
 
 ## Configuration
 
-`config/atmmemopt-common.toml` — one flag per module (`enableOwoDerivedMapOpt`, `enableDataComponentPatchOpt`, `enablePalettedContainerOpt`, `enableResourceLocationOpt`, `enableClimateParameterOpt`, …) plus tunables such as `itemEnchantmentsMaxCacheEntries` (32768), `voxelShapeMaxCacheEntries` (32768), `dataComponentPatchMaxCacheEntries` (65536), `resourceLocationMaxCacheEntries` (131072), `berCullingDistance` (48), and `unfocusedFpsLimit` (15). Stage 3 adds `enablePlainStyleInterning` (true) / `plainStyleMaxCacheEntries` (65536) and three opt-in diagnostics flags: `enableFontNativeImageRelease`, `enableReloadArtifactAudit`, `enableModelBakeryCleanup` (all default false; the latter two only measure, and M24 never closes images in this stage). See `docs/handoff.md` §4 for the full list.
+`config/atmmemopt-common.toml` — one flag per module (`enableOwoDerivedMapOpt`, `enableDataComponentPatchOpt`, `enablePalettedContainerOpt`, `enableResourceLocationOpt`, `enableClimateParameterOpt`, …) plus tunables such as `itemEnchantmentsMaxCacheEntries` (32768), `voxelShapeMaxCacheEntries` (32768), `dataComponentPatchMaxCacheEntries` (65536), `resourceLocationMaxCacheEntries` (131072), `berCullingDistance` (48), and `unfocusedFpsLimit` (15). Stage 3 adds `enablePlainStyleInterning` (true) / `plainStyleMaxCacheEntries` (65536) and three opt-in diagnostics flags: `enableFontNativeImageRelease`, `enableReloadArtifactAudit`, `enableModelBakeryCleanup` (all default false; the latter two only measure, and M24 never closes images in this stage). Wave 9 recommended defaults: `enableReloadProfiler` and `enablePalettedContainerOpt` are both false (diagnostic / unmeasured safety trade-off), `jeiUidCacheMaxEntries` is 262144 (ATM10 measured ~95k distinct UIDs; also the Wave 7b distinct-tracker cap), and `jeiParallelCategoryAllowlist` is the 13-namespace set audited for PR #32 (categories outside it stay sequential; 25 unsafe categories are blocked in code). See `docs/handoff.md` §4 for the full list.
 
 ## Building
 

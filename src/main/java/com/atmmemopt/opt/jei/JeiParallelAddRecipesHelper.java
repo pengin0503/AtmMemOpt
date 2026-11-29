@@ -41,7 +41,14 @@ import java.util.concurrent.atomic.LongAdder;
 @SuppressWarnings({"rawtypes", "unchecked"})
 public final class JeiParallelAddRecipesHelper {
     private static final Logger LOGGER = LogManager.getLogger();
-    private static final String DEFAULT_ALLOWLIST = "minecraft";
+    /**
+     * Early-read fallback and pre-spec state, kept in sync with the 13-namespace
+     * jeiParallelCategoryAllowlist spec default audited for ATM10 in PR #32.
+     */
+    private static final String DEFAULT_ALLOWLIST =
+            "minecraft,farmersdelight,create,botanypots,xycraft_machines,irons_spellbooks,"
+                    + "silentgear,generatorgalore,industrialforegoing,mekanism,ae2,enderio,"
+                    + "immersiveengineering";
     private static final int MAX_THREADS = 8;
     private static final int MAX_REPORTED_CATEGORIES = 64;
 
