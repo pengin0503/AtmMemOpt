@@ -45,6 +45,60 @@ public final class JeiParallelAddRecipesHelper {
     private static final int MAX_THREADS = 8;
     private static final int MAX_REPORTED_CATEGORIES = 64;
 
+    /**
+     * Recipes per worker task. ATM10 submits ~342,579 allowlisted recipes across ~410
+     * batches; submitting 1 Future per recipe allocated 342k FutureTasks/lambdas and
+     * saturated the single LinkedBlockingQueue of the 8-thread pool. Chunking at 256
+     * cuts task submissions by ~220x (~1.5k tasks total) while keeping enough chunks for
+     * work-sharing across up to 8 workers on medium/large categories (e.g. 2,048 recipes
+     * -> 8 chunks; 40,000 recipes -> 157 chunks).
+     */
+    static final int CHUNK_SIZE = 256;
+
+    /**
+     * Categories verified by bytecode audit to mutate category-shared non-thread-safe state
+     * inside {@code setRecipe()} (invoked via {@code IngredientSupplierHelper.getIngredientSupplier}):
+     * <ul>
+     *   <li>{@code create:sequenced_assembly}: {@code SequencedAssemblyCategory#getSubCategory}
+     *       calls {@code HashMap#computeIfAbsent} on its shared {@code subCategories} map;
+     *       concurrent calls throw {@code ConcurrentModificationException}, which JEI's
+     *       {@code IngredientSupplierHelper} catches and swallows, silently dropping recipes.</li>
+     *   <li>Mekanism gauge-based categories ({@code BaseRecipeCategory} subclasses calling
+     *       {@code initFluid}/{@code initChemical}/{@code initTank} -&gt; {@code BaseRecipeCategory#init}
+     *       -&gt; {@code getOverlay}): lazily initialize a non-volatile {@code EnumMap} field
+     *       {@code overlayLookup} and mutate it via {@code Map#put} without synchronization.</li>
+     * </ul>
+     * Pre-seeded into {@link #BLOCKED} so they take the exact stock JEI sequential path and
+     * are counted in {@code blockedCategories}.
+     */
+    static final Set<String> BUILTIN_BLOCKED = Set.of(
+            "create:sequenced_assembly",
+            "mekanism:activating",
+            "mekanism:boiler_casing",
+            "mekanism:centrifuging",
+            "mekanism:chemical_conversion",
+            "mekanism:chemical_infusing",
+            "mekanism:compressing",
+            "mekanism:condensentrating",
+            "mekanism:crystallizing",
+            "mekanism:decondensentrating",
+            "mekanism:dissolution",
+            "mekanism:evaporating",
+            "mekanism:injecting",
+            "mekanism:metallurgic_infusing",
+            "mekanism:nucleosynthesizing",
+            "mekanism:nutritional_liquifier",
+            "mekanism:oxidizing",
+            "mekanism:painting",
+            "mekanism:pigment_extracting",
+            "mekanism:pigment_mixing",
+            "mekanism:purifying",
+            "mekanism:reaction",
+            "mekanism:separating",
+            "mekanism:sps_casing",
+            "mekanism:washing"
+    );
+
     private static volatile Set<String> allowed = JeiParallelCategoryPolicy.parseNamespaces(DEFAULT_ALLOWLIST);
 
     /**
@@ -57,6 +111,10 @@ public final class JeiParallelAddRecipesHelper {
 
     /** Safety state: never cleared by purge/reset - an unsafe category stays sequential. */
     private static final Set<String> BLOCKED = ConcurrentHashMap.newKeySet();
+
+    static {
+        BLOCKED.addAll(BUILTIN_BLOCKED);
+    }
 
     private static final ThreadLocal<IdentityHashMap<Object, Object>> UID_OVERRIDES =
             ThreadLocal.withInitial(IdentityHashMap::new);
@@ -128,43 +186,88 @@ public final class JeiParallelAddRecipesHelper {
                 && !BLOCKED.contains(typeUid.toString());
     }
 
-    /** One task per recipe; all tasks finish before the caller starts the sequential merge. */
+    /**
+     * Chunked pre-computation: splits {@code recipes} into chunks of {@link #CHUNK_SIZE}
+     * (1 chunk = 1 task) and flattens results back in exact original recipe order before
+     * the caller starts the sequential merge.
+     */
     public static Batch precompute(ResourceLocation typeUid, IRecipeCategory category, Set hiddenRecipes,
                                    IIngredientManager ingredientManager, Set<RecipeIngredientRole> roles,
                                    List recipes) {
+        return precomputeChunks(
+                recipes,
+                CHUNK_SIZE,
+                recipe -> computeOne(recipe, category, hiddenRecipes, ingredientManager, roles),
+                recipes.isEmpty() ? null : pool()
+        );
+    }
+
+    /**
+     * Pure chunked execution helper (package-private for unit tests): submits one task per
+     * chunk of {@code chunkSize} items, preserves exact input order, and aggregates failure
+     * / skip / precomputed counts identically to per-item submission.
+     */
+    static <T> Batch precomputeChunks(List<T> items, int chunkSize,
+                                      java.util.function.Function<T, Precomputed> worker,
+                                      ExecutorService executor) {
         long start = System.nanoTime();
-        List<Precomputed> results = new ArrayList<>(recipes.size());
+        int total = items.size();
+        List<Precomputed> results = new ArrayList<>(total);
         int fails = 0;
         int skips = 0;
-        if (!recipes.isEmpty()) {
-            // Shared across categories: do NOT shut down here - endRegistration() owns the pool.
-            ExecutorService executor = pool();
-            List<Future<Precomputed>> futures = new ArrayList<>(recipes.size());
-            for (Object recipe : recipes) {
-                futures.add(executor.submit(() -> computeOne(recipe, category, hiddenRecipes, ingredientManager, roles)));
+        if (total > 0) {
+            int step = Math.max(1, chunkSize);
+            int chunkCount = (total + step - 1) / step;
+            List<Future<List<Precomputed>>> futures = new ArrayList<>(chunkCount);
+            List<Integer> chunkSizes = new ArrayList<>(chunkCount);
+            for (int from = 0; from < total; from += step) {
+                int startIdx = from;
+                int endIdx = Math.min(total, from + step);
+                chunkSizes.add(endIdx - startIdx);
+                futures.add(executor.submit(() -> {
+                    List<Precomputed> chunkOut = new ArrayList<>(endIdx - startIdx);
+                    for (int i = startIdx; i < endIdx; i++) {
+                        chunkOut.add(worker.apply(items.get(i)));
+                    }
+                    return chunkOut;
+                }));
             }
-            for (Future<Precomputed> future : futures) {
-                Precomputed result;
+            for (int c = 0; c < chunkCount; c++) {
+                Future<List<Precomputed>> future = futures.get(c);
+                int expected = chunkSizes.get(c);
+                List<Precomputed> chunkOut;
                 try {
-                    result = future.get();
+                    chunkOut = future.get();
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
-                    result = Precomputed.failed(interrupted);
+                    chunkOut = failedChunk(expected, interrupted);
                 } catch (ExecutionException failed) {
-                    result = Precomputed.failed(failed.getCause() == null ? failed : failed.getCause());
+                    Throwable cause = failed.getCause() == null ? failed : failed.getCause();
+                    chunkOut = failedChunk(expected, cause);
                 }
-                results.add(result);
-                if (result.failure != null) {
-                    fails++;
-                } else if (result.skipped) {
-                    skips++;
-                } else {
-                    PRECOMPUTED.increment();
+                for (Precomputed result : chunkOut) {
+                    results.add(result);
+                    if (result.failure != null) {
+                        fails++;
+                    } else if (result.skipped) {
+                        skips++;
+                    } else {
+                        PRECOMPUTED.increment();
+                    }
                 }
             }
         }
         SKIPPED.add(skips);
         return new Batch(results, fails > 0, fails, skips, (System.nanoTime() - start) / 1_000_000L);
+    }
+
+    private static List<Precomputed> failedChunk(int size, Throwable failure) {
+        List<Precomputed> out = new ArrayList<>(size);
+        Precomputed marker = Precomputed.failed(failure);
+        for (int i = 0; i < size; i++) {
+            out.add(marker);
+        }
+        return out;
     }
 
     private static Precomputed computeOne(Object recipe, IRecipeCategory category, Set hiddenRecipes,

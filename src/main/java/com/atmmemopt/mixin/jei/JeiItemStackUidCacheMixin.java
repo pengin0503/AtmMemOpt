@@ -31,6 +31,16 @@ public class JeiItemStackUidCacheMixin {
         if (ingredient == null || context == null) {
             return; // keep the original null checks / exception behaviour
         }
+        // JEI 19.70 bytecode: StackHelper#hasSubtypes checks SubtypeInterpreters#contains(ITEM_STACK, stack)
+        // which tests map.containsKey(stack.getItem()). When false, getSubtypeData returns null and
+        // getUidForStack returns stack.getItem() directly in O(1) with zero allocations.
+        // Bypass memoization completely (no key allocation, no cache lookup, no CACHE.size() check).
+        if (!ingredient.isEmpty() && !stackHelper.hasSubtypes(ingredient)) {
+            Object uid = stackHelper.getUidForStack(ingredient, context);
+            JeiUidMemoizationHelper.recordDirect(context, uid);
+            cir.setReturnValue(uid);
+            return;
+        }
         cir.setReturnValue(JeiUidMemoizationHelper.memoize(
                 ingredient, context, JeiUidMemoizationHelper.PATH_STACK,
                 () -> stackHelper.getUidForStack(ingredient, context)));
@@ -56,6 +66,16 @@ public class JeiItemStackUidCacheMixin {
         // StackHelper uses exactly this typed instance for the subtype lookup, so passing
         // the same instance to the original call keeps the result byte-for-byte stock.
         ITypedIngredient<ItemStack> knownIngredient = (ITypedIngredient<ItemStack>) (ITypedIngredient<?>) typedIngredient;
+        // JEI 19.70 bytecode: SubtypeManager#getSubtypeData(ITEM_STACK, ITypedIngredient, UidContext)
+        // extracts base = typedIngredient.getBaseIngredient(ITEM_STACK) (= stack.getItem()) and calls
+        // SubtypeInterpreters#getFromBase(ITEM_STACK, base). When hasSubtypes(stack) is false,
+        // map.containsKey(item) is false, so getFromBase returns null and getUidForStack returns item.
+        if (!stack.isEmpty() && !stackHelper.hasSubtypes(stack)) {
+            Object uid = stackHelper.getUidForStack(knownIngredient, context);
+            JeiUidMemoizationHelper.recordDirect(context, uid);
+            cir.setReturnValue(uid);
+            return;
+        }
         cir.setReturnValue(JeiUidMemoizationHelper.memoize(
                 stack, context, JeiUidMemoizationHelper.PATH_TYPED,
                 () -> stackHelper.getUidForStack(knownIngredient, context)));
