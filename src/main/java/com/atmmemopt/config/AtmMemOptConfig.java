@@ -107,6 +107,8 @@ public final class AtmMemOptConfig {
     public static final ModConfigSpec.IntValue JEI_UID_CACHE_MAX_ENTRIES;
     public static final ModConfigSpec.BooleanValue ENABLE_JEI_PARALLEL_ADD_RECIPES;
     public static final ModConfigSpec.ConfigValue<String> JEI_PARALLEL_CATEGORY_ALLOWLIST;
+    public static final ModConfigSpec.BooleanValue ENABLE_RECIPE_MEMOIZATION;
+    public static final ModConfigSpec.IntValue RECIPE_MEMO_MAX_ENTRIES;
 
     private static volatile Map<String, String> earlyValues;
 
@@ -496,6 +498,14 @@ public final class AtmMemOptConfig {
         JEI_PARALLEL_CATEGORY_ALLOWLIST = builder
                 .comment("Module 34: Comma-separated recipe-type namespaces (e.g. minecraft,jei) eligible for parallel pre-computation; everything else uses the exact JEI sequential path. Default: minecraft only. Applied on config reload.")
                 .define("jeiParallelCategoryAllowlist", "minecraft");
+
+        ENABLE_RECIPE_MEMOIZATION = builder
+                .comment("Module 35 (World Load): Memoize decoded vanilla recipes in-JVM across reloads/world re-entry in RecipeManager.apply(). The whole cache is dropped when tags, packs, KubeJS scripts, mod versions or the MC version change; when any key input is unavailable everything is decoded fresh. Requires restart (mixin toggle read at startup).")
+                .define("enableRecipeMemoization", true);
+
+        RECIPE_MEMO_MAX_ENTRIES = builder
+                .comment("Module 35: Maximum memoized recipe entries. The whole cache is cleared on overflow (never unbounded). 0 disables storing entries while diagnostics keep running. Applied on config reload.")
+                .defineInRange("recipeMemoMaxEntries", 131072, 0, 1048576);
 
         builder.pop();
         SPEC = builder.build();

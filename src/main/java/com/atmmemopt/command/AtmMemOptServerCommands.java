@@ -16,6 +16,7 @@ import com.atmmemopt.opt.shapes.VoxelShapeOptHelper;
 import com.atmmemopt.opt.startup.JeiFilterOptHelper;
 import com.atmmemopt.opt.startup.KubeJsSkipLogFilter;
 import com.atmmemopt.opt.startup.KubeJsSkipLogHelper;
+import com.atmmemopt.opt.startup.RecipeMemoizationHelper;
 import com.atmmemopt.opt.startup.RecipeParallelDecodeHelper;
 import com.atmmemopt.opt.startup.ReloadProfiler;
 import com.atmmemopt.opt.startup.StartupSampler;
@@ -290,6 +291,14 @@ public final class AtmMemOptServerCommands {
                 formatModuleState("M32", m32Cfg)
         )).withStyle(ChatFormatting.GREEN));
 
+        boolean m35Cfg = AtmMemOptConfig.ENABLE_RECIPE_MEMOIZATION.get();
+        sendAndLog(source, logBuf, Component.literal(String.format(
+                "%s (%s) | recipeFp=%s (compare ON vs OFF: must match)",
+                RecipeMemoizationHelper.status(),
+                formatModuleState("M35", m35Cfg),
+                RecipeMemoizationHelper.getFingerprint()
+        )).withStyle(ChatFormatting.GREEN));
+
         boolean m29Cfg = ModList.get().isLoaded("kubejs") && AtmMemOptConfig.ENABLE_KUBEJS_SKIP_LOG_OPT.get();
         sendAndLog(source, logBuf, Component.literal(String.format(
                 "M29 (KubeJS SkipLog): %s | suppressedInfoSkip=%d, suppressedConditions=%d (filter=%s)",
@@ -377,11 +386,13 @@ public final class AtmMemOptServerCommands {
         // M32: reset displayed per-apply diagnostics only; the learned blocklist is safety
         // state and intentionally survives purge (clearing it could re-enable an unsafe serializer).
         RecipeParallelDecodeHelper.resetDiag();
+        int m35Cleared = RecipeMemoizationHelper.clearCache();
+        RecipeMemoizationHelper.resetDiag();
 
         Component msg = Component.literal(String.format(
-                "[AtmMemOpt] Purged server caches: M3=%d, M6=%d, M7=%d, M10=%d, M12=%d, M13=%d, M16=%d, M22=%d",
+                "[AtmMemOpt] Purged server caches: M3=%d, M6=%d, M7=%d, M10=%d, M12=%d, M13=%d, M16=%d, M22=%d, M35=%d",
                 m3Cleared, m6Cleared, m7Cleared, m10Cleared, m12Cleared, m13Cleared, m16Cleared,
-                m22Cleared
+                m22Cleared, m35Cleared
         )).withStyle(ChatFormatting.GREEN);
         source.sendSuccess(() -> msg, false);
         AtmMemOpt.LOGGER.info("{}", msg.getString());

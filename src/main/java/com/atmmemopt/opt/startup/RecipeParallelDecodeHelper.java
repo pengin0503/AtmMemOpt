@@ -59,6 +59,11 @@ public final class RecipeParallelDecodeHelper {
             this.parallelAttempted = parallelAttempted;
             this.fallbackRetry = fallbackRetry;
         }
+
+        /** Module 35: a value served from the memo cache needs no decoder invocation. */
+        public static <T> Attempt<T> cached(T value) {
+            return new Attempt<>(value, null, false, false);
+        }
     }
 
     private static final java.util.concurrent.atomic.AtomicInteger WORKER_SEQ =
@@ -71,6 +76,7 @@ public final class RecipeParallelDecodeHelper {
     private static final Set<String> LEARNED_BLOCKLIST = ConcurrentHashMap.newKeySet();
     private static volatile Set<String> configuredBlocklist = Collections.emptySet();
     private static volatile int configuredThreshold = RecipeParallelDecodePolicy.DEFAULT_MIN_RECIPES;
+    private static volatile boolean configuredEnabled = true;
 
     private RecipeParallelDecodeHelper() {
     }
@@ -79,15 +85,27 @@ public final class RecipeParallelDecodeHelper {
     public static void refreshConfig() {
         String raw;
         int threshold;
+        boolean enabled;
         try {
             raw = AtmMemOptConfig.PARALLEL_RECIPE_DECODE_BLOCKLIST.get();
             threshold = AtmMemOptConfig.PARALLEL_RECIPE_DECODE_MIN_RECIPES.get();
+            enabled = AtmMemOptConfig.ENABLE_PARALLEL_RECIPE_DECODE.get();
         } catch (IllegalStateException notLoaded) {
             raw = AtmMemOptConfig.getEarlyString("parallelRecipeDecodeBlocklist", "");
             threshold = RecipeParallelDecodePolicy.DEFAULT_MIN_RECIPES;
+            enabled = AtmMemOptConfig.getEarlyBoolean("enableParallelRecipeDecode", true);
         }
         configuredBlocklist = RecipeParallelDecodePolicy.parseBlocklist(raw);
         configuredThreshold = threshold;
+        configuredEnabled = enabled;
+    }
+
+    /**
+     * M32's own toggle. With M35 enabled the shared mixin is applied even when M32 is off, so
+     * the parallel path must be gated here as well (misses then decode sequentially).
+     */
+    public static boolean isParallelEnabled() {
+        return configuredEnabled;
     }
 
     /** True when a recipe set is large enough to justify the parallel path. */

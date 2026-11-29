@@ -213,10 +213,16 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
             return recordAndReturn("M30", AtmMemOptConfig.getEarlyBoolean("enableHopperOpt", true));
         }
 
-        // Module 32 (World Load): parallel DFU decode in vanilla RecipeManager.apply().
+        // Modules 32 + 35 (World Load): RecipeManager.apply() is shared by both. The mixin is
+        // applied if either toggle is on; its single injector dispatches to the enabled body.
         // RecipeManager is a vanilla class present on both physical sides; no mod gate.
         if (relative.startsWith("recipe.")) {
-            return recordAndReturn("M32", AtmMemOptConfig.getEarlyBoolean("enableParallelRecipeDecode", true));
+            boolean parallel = AtmMemOptConfig.getEarlyBoolean("enableParallelRecipeDecode", true);
+            boolean memo = AtmMemOptConfig.getEarlyBoolean("enableRecipeMemoization", true);
+            if (parallel) {
+                recordAndReturn("M32", true);
+            }
+            return recordAndReturn("M35", memo);
         }
 
         // Module 33 (Client, JEI): UID memoization during JEI registration.

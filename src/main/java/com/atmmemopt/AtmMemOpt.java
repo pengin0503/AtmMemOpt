@@ -23,6 +23,7 @@ import com.atmmemopt.opt.render.UnfocusedFpsLimitHelper;
 import com.atmmemopt.opt.resloc.ResourceLocationOptHelper;
 import com.atmmemopt.opt.shapes.VoxelShapeOptHelper;
 import com.atmmemopt.opt.startup.KubeJsSkipLogFilter;
+import com.atmmemopt.opt.startup.RecipeMemoizationHelper;
 import com.atmmemopt.opt.startup.RecipeParallelDecodeHelper;
 import com.atmmemopt.opt.startup.ReloadProfiler;
 import com.atmmemopt.opt.startup.StartupSampler;
@@ -67,8 +68,9 @@ public class AtmMemOpt {
 
         modContainer.registerConfig(ModConfig.Type.COMMON, AtmMemOptConfig.SPEC, "atmmemopt-common.toml");
 
-        // M32: read the blocklist/threshold early too (apply may run before ModConfig load).
+        // M32/M35: read toggles/threshold/cap early too (apply may run before ModConfig load).
         RecipeParallelDecodeHelper.refreshConfig();
+        RecipeMemoizationHelper.refreshConfig();
 
         modEventBus.addListener((ModConfigEvent.Loading event) -> refreshCachedConfig(event.getConfig()));
         modEventBus.addListener((ModConfigEvent.Reloading event) -> refreshCachedConfig(event.getConfig()));
@@ -85,6 +87,8 @@ public class AtmMemOpt {
             ItemEnchantmentsOptHelper.clearCache();
             DataComponentPatchOptHelper.clearCache();
             TagEntryOptHelper.clearCache();
+            // M35: tag content feeds condition evaluation; stale holders must not survive.
+            RecipeMemoizationHelper.clearCache();
             if (FMLEnvironment.dist == Dist.CLIENT) {
                 JeiTypedItemStackOptHelper.clearCache();
                 JeiFuelRecipeCacheHelper.clearCache();
@@ -108,6 +112,7 @@ public class AtmMemOpt {
         ClimateParameterOptHelper.clearCache();
         TagEntryOptHelper.clearCache();
         StyleOptHelper.clearCache();
+        RecipeMemoizationHelper.clearCache();
         RecipeParallelDecodeHelper.resetDiag();
         if (FMLEnvironment.dist == Dist.CLIENT && ModList.get().isLoaded("jei")) {
             JeiUidMemoBridge.clearCache();
@@ -140,6 +145,7 @@ public class AtmMemOpt {
         MobAiThrottleHelper.refreshConfig();
         EntityMergeOptHelper.refreshConfig();
         RecipeParallelDecodeHelper.refreshConfig();
+        RecipeMemoizationHelper.refreshConfig();
         if (FMLEnvironment.dist == Dist.CLIENT) {
             ClientInit.refreshConfig();
         }
