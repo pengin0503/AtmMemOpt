@@ -9,21 +9,28 @@ import com.atmmemopt.opt.components.PatchedMapOptStats;
 import com.atmmemopt.opt.enchant.ItemEnchantmentsOptHelper;
 import com.atmmemopt.opt.irons.SpellContainerOptHelper;
 import com.atmmemopt.opt.model.ModelBakeryAuditHelper;
+import com.atmmemopt.opt.nbt.NbtInternOptHelper;
 import com.atmmemopt.opt.owo.OwoDerivedOptHelper;
 import com.atmmemopt.opt.patch.DataComponentPatchOptHelper;
 import com.atmmemopt.opt.resloc.ResourceLocationOptHelper;
 import com.atmmemopt.opt.shapes.VoxelShapeOptHelper;
 import com.atmmemopt.opt.startup.JeiFilterOptHelper;
+import com.atmmemopt.opt.startup.KubeJsAssetValidationHelper;
 import com.atmmemopt.opt.startup.KubeJsSkipLogFilter;
 import com.atmmemopt.opt.startup.KubeJsSkipLogHelper;
+import com.atmmemopt.opt.startup.ParallelJsonReloadHelper;
 import com.atmmemopt.opt.startup.RecipeMemoizationHelper;
 import com.atmmemopt.opt.startup.RecipeParallelDecodeHelper;
 import com.atmmemopt.opt.startup.ReloadProfiler;
+import com.atmmemopt.opt.startup.StartupLogSpamFilter;
 import com.atmmemopt.opt.startup.StartupSampler;
+import com.atmmemopt.opt.storage.RegionCompressionOptHelper;
 import com.atmmemopt.opt.tags.TagEntryOptHelper;
 import com.atmmemopt.opt.tick.EntityMergeOptHelper;
+import com.atmmemopt.opt.tick.EntityPushThrottleHelper;
 import com.atmmemopt.opt.tick.HopperOptHelper;
 import com.atmmemopt.opt.tick.MobAiThrottleHelper;
+import com.atmmemopt.opt.text.LiteralContentsOptHelper;
 import com.atmmemopt.opt.text.StyleOptHelper;
 import com.mojang.brigadier.CommandDispatcher;
 import net.minecraft.ChatFormatting;
@@ -61,7 +68,9 @@ public final class AtmMemOptServerCommands {
                 Commands.literal(literal)
                         .requires(src -> src.hasPermission(2))
                         .then(Commands.literal("status")
-                                .executes(ctx -> executeServerStatus(ctx.getSource())))
+                                .executes(ctx -> executeServerStatusSummary(ctx.getSource()))
+                                .then(Commands.literal("detail")
+                                        .executes(ctx -> executeServerStatus(ctx.getSource()))))
                         .then(Commands.literal("purge-caches")
                                 .executes(ctx -> executeServerPurgeCaches(ctx.getSource())))
         );
@@ -363,11 +372,137 @@ public final class AtmMemOptServerCommands {
                 ModelBakeryAuditHelper.getLastBakeMs(),
                 ModelBakeryAuditHelper.getLastAuditMs()
         )).withStyle(ChatFormatting.GREEN));
+
+        boolean m36Cfg = ModList.get().isLoaded("kubejs") && AtmMemOptConfig.ENABLE_KUBEJS_SKIP_ASSET_VALIDATION.get();
+        boolean m43Cfg = ModList.get().isLoaded("aether") && AtmMemOptConfig.ENABLE_AETHER_RECIPE_RELOAD_SKIP.get();
+        sendAndLog(source, logBuf, Component.literal(String.format(
+                "M36/37/43 (Startup/Reload): kubejsAssetSkip=%s (scansSkipped=%d), parallelJson=%s (dirs=%d, files=%d, fallbacks=%d), aetherRecipeSkip=%s (skipped=%d)",
+                formatModuleState("M36", m36Cfg),
+                KubeJsAssetValidationHelper.getScansSkipped(),
+                formatModuleState("M37", AtmMemOptConfig.ENABLE_PARALLEL_JSON_RELOAD.get()),
+                ParallelJsonReloadHelper.getDirectoriesParallelized(),
+                ParallelJsonReloadHelper.getFilesParsedParallel(),
+                ParallelJsonReloadHelper.getFallbacks(),
+                formatModuleState("M43", m43Cfg),
+                com.atmmemopt.opt.startup.AetherOptHelper.getPreparesSkipped()
+        )).withStyle(ChatFormatting.GREEN));
+
+        sendAndLog(source, logBuf, Component.literal(String.format(
+                "M38 (Storage/Disk IO): regionMode=%s (applied=%s), logSpamFilter=%s (suppressed=%d)",
+                RegionCompressionOptHelper.getActiveMode(),
+                RegionCompressionOptHelper.isApplied() ? "ON" : "OFF",
+                StartupLogSpamFilter.isInstalled() ? "ON" : "OFF",
+                StartupLogSpamFilter.getSuppressedCount()
+        )).withStyle(ChatFormatting.GREEN));
+
+        sendAndLog(source, logBuf, Component.literal(String.format(
+                "M40 (NBT/Text Intern): nbt=%s (keyHits=%d [%d/%d], strTagHits=%d [%d/%d], evicted=%d), literal=%s (hits=%d [%d/%d], evicted=%d)",
+                formatModuleState("M40", AtmMemOptConfig.ENABLE_NBT_INTERN_OPT.get()),
+                NbtInternOptHelper.getKeyHits(),
+                NbtInternOptHelper.getKeyCacheSize(),
+                NbtInternOptHelper.getMaxKeyEntries(),
+                NbtInternOptHelper.getStringTagHits(),
+                NbtInternOptHelper.getStringTagCacheSize(),
+                NbtInternOptHelper.getMaxStringTagEntries(),
+                NbtInternOptHelper.getEvictions(),
+                formatModuleState("M40c", AtmMemOptConfig.ENABLE_LITERAL_CONTENTS_INTERN_OPT.get()),
+                LiteralContentsOptHelper.getHits(),
+                LiteralContentsOptHelper.getCacheSize(),
+                LiteralContentsOptHelper.getMaxEntries(),
+                LiteralContentsOptHelper.getEvictions()
+        )).withStyle(ChatFormatting.GREEN));
+
+        sendAndLog(source, logBuf, Component.literal(String.format(
+                "M41 (EntityPush Throttle): %s | dist=%d, skipped=%d",
+                formatModuleState("M41", AtmMemOptConfig.ENABLE_ENTITY_PUSH_THROTTLING.get()),
+                EntityPushThrottleHelper.getCachedDist(),
+                EntityPushThrottleHelper.getSkippedTicks()
+        )).withStyle(ChatFormatting.GREEN));
+    }
+
+    public static void appendCpuLoadIoDiagSummary(CommandSourceStack source, StringBuilder logBuf) {
+        long biomeHits = com.atmmemopt.opt.tick.BiomeLookupOptHelper.getHits();
+        long cpuSaved = MobAiThrottleHelper.getThrottledTicks()
+                + EntityPushThrottleHelper.getSkippedTicks()
+                + HopperOptHelper.getEntityScansSkipped()
+                + EntityMergeOptHelper.getItemScansExpanded()
+                + EntityMergeOptHelper.getXpScansExpanded()
+                + biomeHits;
+        sendAndLog(source, logBuf, Component.literal(String.format(
+                "[CPU]  %s (%d active) | opsSaved=%d (mobAi=%d, push=%d, hopper=%d, merge=%d, biomeCache=%d)",
+                AtmMemOptConfig.ENABLE_CPU_OPTIMIZATIONS.get() ? "ON" : "OFF",
+                AtmMemOptMixinPlugin.getAppliedCount(com.atmmemopt.OptCategory.CPU),
+                cpuSaved,
+                MobAiThrottleHelper.getThrottledTicks(),
+                EntityPushThrottleHelper.getSkippedTicks(),
+                HopperOptHelper.getEntityScansSkipped(),
+                EntityMergeOptHelper.getItemScansExpanded() + EntityMergeOptHelper.getXpScansExpanded(),
+                biomeHits
+        )).withStyle(ChatFormatting.GREEN));
+
+        sendAndLog(source, logBuf, Component.literal(String.format(
+                "[LOAD] %s (%d active) | jsonFilesParallel=%d, aetherSkipped=%d, kubejsScansSkipped=%d, jeistuffSkipped=%d",
+                AtmMemOptConfig.ENABLE_LOAD_OPTIMIZATIONS.get() ? "ON" : "OFF",
+                AtmMemOptMixinPlugin.getAppliedCount(com.atmmemopt.OptCategory.LOAD),
+                ParallelJsonReloadHelper.getFilesParsedParallel(),
+                com.atmmemopt.opt.startup.AetherOptHelper.getPreparesSkipped(),
+                KubeJsAssetValidationHelper.getScansSkipped(),
+                ReloadProfiler.getJeiStuffLootSkipped()
+        )).withStyle(ChatFormatting.GREEN));
+
+        long logsSuppressed = KubeJsSkipLogHelper.getSuppressedCount()
+                + KubeJsSkipLogHelper.getSuppressedConditionsCount()
+                + StartupLogSpamFilter.getSuppressedCount();
+        sendAndLog(source, logBuf, Component.literal(String.format(
+                "[IO]   %s (%d active) | regionCompression=%s, logsSuppressed=%d",
+                AtmMemOptConfig.ENABLE_IO_OPTIMIZATIONS.get() ? "ON" : "OFF",
+                AtmMemOptMixinPlugin.getAppliedCount(com.atmmemopt.OptCategory.IO),
+                RegionCompressionOptHelper.getActiveMode(),
+                logsSuppressed
+        )).withStyle(ChatFormatting.GREEN));
+
+        sendAndLog(source, logBuf, Component.literal(String.format(
+                "[DIAG] %s (%d active) | reloadProfiles=%d, sampler=%s",
+                AtmMemOptConfig.ENABLE_DIAGNOSTICS.get() ? "ON" : "OFF",
+                AtmMemOptMixinPlugin.getAppliedCount(com.atmmemopt.OptCategory.DIAG),
+                ReloadProfiler.getReloadProfilesLogged(),
+                StartupSampler.status()
+        )).withStyle(ChatFormatting.AQUA));
+    }
+
+    private static int executeServerStatusSummary(CommandSourceStack source) {
+        StringBuilder logBuf = new StringBuilder();
+        sendAndLog(source, logBuf, Component.literal("=== AtmMemOpt Server Status (Category Summary) ===").withStyle(ChatFormatting.GOLD));
+        appendJvmMemorySummary(source, logBuf);
+
+        long ramHits = ItemEnchantmentsOptHelper.getTotalHits()
+                + VoxelShapeOptHelper.getDoubleListHits() + VoxelShapeOptHelper.getDiscreteHits() + VoxelShapeOptHelper.getShapeHits()
+                + DataComponentPatchOptHelper.getInternHits() + DataComponentPatchOptHelper.getMapShares()
+                + ResourceLocationOptHelper.getNamespaceHits() + ResourceLocationOptHelper.getInstanceHits()
+                + ClimateParameterOptHelper.getInternHits() + ClimateParameterOptHelper.getArrayHits()
+                + TagEntryOptHelper.getInternHits()
+                + StyleOptHelper.getHits()
+                + NbtInternOptHelper.getKeyHits() + NbtInternOptHelper.getStringTagHits()
+                + LiteralContentsOptHelper.getHits();
+        sendAndLog(source, logBuf, Component.literal(String.format(
+                "[RAM]  %s (%d active) | dedupHits=%d, detectorsAvoided=%d",
+                AtmMemOptConfig.ENABLE_RAM_OPTIMIZATIONS.get() ? "ON" : "OFF",
+                AtmMemOptMixinPlugin.getAppliedCount(com.atmmemopt.OptCategory.RAM),
+                ramHits,
+                PalettedContainerOptHelper.getDetectorsAvoided()
+        )).withStyle(ChatFormatting.GREEN));
+
+        appendCpuLoadIoDiagSummary(source, logBuf);
+        sendAndLog(source, logBuf, Component.literal(
+                "Tip: run /atmmemopt-server status detail for full per-feature breakdown."
+        ).withStyle(ChatFormatting.GRAY));
+        AtmMemOpt.LOGGER.info("\n{}", logBuf);
+        return 1;
     }
 
     private static int executeServerStatus(CommandSourceStack source) {
         StringBuilder logBuf = new StringBuilder();
-        sendAndLog(source, logBuf, Component.literal("=== AtmMemOpt Server Status ===").withStyle(ChatFormatting.GOLD));
+        sendAndLog(source, logBuf, Component.literal("=== AtmMemOpt Server Detailed Status ===").withStyle(ChatFormatting.GOLD));
         appendJvmMemorySummary(source, logBuf);
         appendCommonModulesStatus(source, logBuf);
         AtmMemOpt.LOGGER.info("\n{}", logBuf);
@@ -388,11 +523,12 @@ public final class AtmMemOptServerCommands {
         RecipeParallelDecodeHelper.resetDiag();
         int m35Cleared = RecipeMemoizationHelper.clearCache();
         RecipeMemoizationHelper.resetDiag();
+        int m40Cleared = NbtInternOptHelper.clearCache() + LiteralContentsOptHelper.clearCache();
 
         Component msg = Component.literal(String.format(
-                "[AtmMemOpt] Purged server caches: M3=%d, M6=%d, M7=%d, M10=%d, M12=%d, M13=%d, M16=%d, M22=%d, M35=%d",
+                "[AtmMemOpt] Purged server caches: M3=%d, M6=%d, M7=%d, M10=%d, M12=%d, M13=%d, M16=%d, M22=%d, M35=%d, M40=%d",
                 m3Cleared, m6Cleared, m7Cleared, m10Cleared, m12Cleared, m13Cleared, m16Cleared,
-                m22Cleared, m35Cleared
+                m22Cleared, m35Cleared, m40Cleared
         )).withStyle(ChatFormatting.GREEN);
         source.sendSuccess(() -> msg, false);
         AtmMemOpt.LOGGER.info("{}", msg.getString());

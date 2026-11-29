@@ -1,5 +1,6 @@
 package com.atmmemopt.mixin;
 
+import com.atmmemopt.OptCategory;
 import com.atmmemopt.config.AtmMemOptConfig;
 import net.neoforged.fml.loading.LoadingModList;
 import org.objectweb.asm.tree.ClassNode;
@@ -8,28 +9,48 @@ import org.slf4j.LoggerFactory;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Controls conditional application of AtmMemOpt mixins based on both
- * target mod presence (LoadingModList) and user configuration flags.
+ * Controls conditional application of AtmMemOpt mixins based on target mod presence
+ * (LoadingModList), category master switches ([categories]), and per-feature flags ([modules]).
  */
 public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
     private static final Logger LOGGER = LoggerFactory.getLogger("AtmMemOptMixinPlugin");
     private static final String MIXIN_PACKAGE_PREFIX = "com.atmmemopt.mixin.";
     private static final Set<String> APPLIED_MODULES = ConcurrentHashMap.newKeySet();
+    private static final EnumMap<OptCategory, Set<String>> APPLIED_BY_CATEGORY = new EnumMap<>(OptCategory.class);
+
+    static {
+        for (OptCategory cat : OptCategory.values()) {
+            APPLIED_BY_CATEGORY.put(cat, ConcurrentHashMap.newKeySet());
+        }
+    }
 
     public static boolean isModuleApplied(String moduleId) {
         return APPLIED_MODULES.contains(moduleId);
     }
 
+    public static int getAppliedCount(OptCategory category) {
+        Set<String> set = APPLIED_BY_CATEGORY.get(category);
+        return set == null ? 0 : set.size();
+    }
+
+    public static boolean isCategoryEnabledEarly(OptCategory category) {
+        return AtmMemOptConfig.getEarlyBoolean(category.configKey(), true);
+    }
+
     private static boolean recordAndReturn(String moduleId, boolean apply) {
-        if (apply) {
+        OptCategory category = OptCategory.ofModule(moduleId);
+        boolean effective = apply && isCategoryEnabledEarly(category);
+        if (effective) {
             APPLIED_MODULES.add(moduleId);
+            APPLIED_BY_CATEGORY.get(category).add(moduleId);
         }
-        return apply;
+        return effective;
     }
 
     @Override
@@ -130,6 +151,15 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
             return recordAndReturn("M9d", AtmMemOptConfig.getEarlyBoolean("enableEntityDistanceCulling", true)
                     && AtmMemOptConfig.getEarlyBoolean("enableNameplateCulling", true));
         }
+        // Module 39a (GPU/Client CPU): LightTexture redundant GPU upload skip
+        if (relative.equals("render.LightTextureOptMixin")) {
+            return recordAndReturn("M39a", AtmMemOptConfig.getEarlyBoolean("enableLightTextureCache", true));
+        }
+        // Module 42 (Client CPU/GPU): Sky & Fog CubicSampler biome-blend cache
+        if (relative.equals("render.ClientLevelSkyColorMixin")
+                || relative.equals("render.FogRendererOptMixin")) {
+            return recordAndReturn("M42", AtmMemOptConfig.getEarlyBoolean("enableSkyFogSamplerCache", true));
+        }
 
         // Module 10: DataComponentPatch interning & CoW map sharing
         if (relative.startsWith("patch.")) {
@@ -181,9 +211,29 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
             return recordAndReturn("M21", AtmMemOptConfig.getEarlyBoolean("enableEntityMergeOpt", true));
         }
 
+        // Module 41 (Server TPS): Distant LivingEntity#pushEntities throttling
+        if (relative.equals("tick.EntityPushThrottleMixin")) {
+            return recordAndReturn("M41", AtmMemOptConfig.getEarlyBoolean("enableEntityPushThrottling", true));
+        }
+
+        // Module 45 ([CPU]): Exact 16-entry ThreadLocal BiomeManager#getBiome cache
+        if (relative.equals("tick.BiomeManagerCacheMixin")) {
+            return recordAndReturn("M45", AtmMemOptConfig.getEarlyBoolean("enableBiomeLookupCache", true));
+        }
+
+        // Module 40c (RAM): PlainTextContents.LiteralContents interning (must precede text.* M22 branch)
+        if (relative.equals("text.PlainTextContentsInternMixin")) {
+            return recordAndReturn("M40c", AtmMemOptConfig.getEarlyBoolean("enableLiteralContentsInternOpt", true));
+        }
+
         // Module 22: plain Style interning (Style#create factory path only, never setStyle)
         if (relative.startsWith("text.")) {
             return recordAndReturn("M22", AtmMemOptConfig.getEarlyBoolean("enablePlainStyleInterning", true));
+        }
+
+        // Module 40a/b (RAM): NBT CompoundTag key & StringTag interning
+        if (relative.startsWith("nbt.")) {
+            return recordAndReturn("M40", AtmMemOptConfig.getEarlyBoolean("enableNbtInternOpt", true));
         }
 
         // Module 24: font glyph NativeImage diagnostics (default OFF; no release hook)
@@ -208,6 +258,29 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
                     && AtmMemOptConfig.getEarlyBoolean("enableKubeJsSkipLogOpt", true));
         }
 
+        // Module 36 (Startup / Disk I/O, KubeJS): KubeFileResourcePack#scanForInvalidFiles skip
+        if (relative.equals("startup.KubeJsAssetValidationMixin")) {
+            return recordAndReturn("M36", isModPresent("kubejs")
+                    && AtmMemOptConfig.getEarlyBoolean("enableKubeJsSkipAssetValidation", true));
+        }
+
+        // Module 37 + 43 (World Load / Reload): Parallel SimpleJsonResourceReloadListener.scanDirectory
+        // and Aether RecipeReloadListener unused full-recipe prepare() skip.
+        if (relative.equals("startup.SimpleJsonReloadMixin")) {
+            boolean parallelJson = AtmMemOptConfig.getEarlyBoolean("enableParallelJsonReload", true);
+            boolean aetherSkip = isModPresent("aether")
+                    && AtmMemOptConfig.getEarlyBoolean("enableAetherRecipeReloadSkip", true);
+            boolean applied37 = recordAndReturn("M37", parallelJson);
+            boolean applied43 = recordAndReturn("M43", aetherSkip);
+            return applied37 || applied43;
+        }
+
+        // Module 44 (Client Startup CPU + RAM, Oracle Index): Lazy ONNX/embedding thread start
+        if (relative.equals("startup.OracleSemanticSearchMixin")) {
+            return recordAndReturn("M44", isModPresent("oracle_index")
+                    && AtmMemOptConfig.getEarlyBoolean("enableOracleIndexLazyEmbeddings", true));
+        }
+
         // Module 30 (Server TPS): HopperBlockEntity solid-block entity scan skip
         if (relative.equals("tick.HopperOptMixin")) {
             return recordAndReturn("M30", AtmMemOptConfig.getEarlyBoolean("enableHopperOpt", true));
@@ -219,10 +292,9 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
         if (relative.startsWith("recipe.")) {
             boolean parallel = AtmMemOptConfig.getEarlyBoolean("enableParallelRecipeDecode", true);
             boolean memo = AtmMemOptConfig.getEarlyBoolean("enableRecipeMemoization", true);
-            if (parallel) {
-                recordAndReturn("M32", true);
-            }
-            return recordAndReturn("M35", memo);
+            boolean applied32 = recordAndReturn("M32", parallel);
+            boolean applied35 = recordAndReturn("M35", memo);
+            return applied32 || applied35;
         }
 
         // Module 33 (Client, JEI): UID memoization during JEI registration.

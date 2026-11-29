@@ -22,6 +22,14 @@ public final class AtmMemOptConfig {
 
     public static final ModConfigSpec SPEC;
 
+    public static final ModConfigSpec.BooleanValue ENABLE_RAM_OPTIMIZATIONS;
+    public static final ModConfigSpec.BooleanValue ENABLE_GPU_OPTIMIZATIONS;
+    public static final ModConfigSpec.BooleanValue ENABLE_CPU_OPTIMIZATIONS;
+    public static final ModConfigSpec.BooleanValue ENABLE_LOAD_OPTIMIZATIONS;
+    public static final ModConfigSpec.BooleanValue ENABLE_IO_OPTIMIZATIONS;
+    public static final ModConfigSpec.BooleanValue ENABLE_DIAGNOSTICS;
+    public static final ModConfigSpec.IntValue AUTO_PURGE_HEAP_THRESHOLD_PERCENT;
+
     public static final ModConfigSpec.BooleanValue ENABLE_OWO_DERIVED_MAP_OPT;
     public static final ModConfigSpec.BooleanValue ENABLE_PATCHED_COMPONENT_MAP_OPT;
     public static final ModConfigSpec.BooleanValue ENABLE_IRONS_SPELL_CONTAINER_OPT;
@@ -109,13 +117,66 @@ public final class AtmMemOptConfig {
     public static final ModConfigSpec.ConfigValue<String> JEI_PARALLEL_CATEGORY_ALLOWLIST;
     public static final ModConfigSpec.BooleanValue ENABLE_RECIPE_MEMOIZATION;
     public static final ModConfigSpec.IntValue RECIPE_MEMO_MAX_ENTRIES;
+    public static final ModConfigSpec.BooleanValue ENABLE_KUBEJS_SKIP_ASSET_VALIDATION;
+    public static final ModConfigSpec.BooleanValue ENABLE_PARALLEL_JSON_RELOAD;
+    public static final ModConfigSpec.IntValue PARALLEL_JSON_RELOAD_MIN_FILES;
+    public static final ModConfigSpec.BooleanValue ENABLE_REGION_COMPRESSION_OPT;
+    public static final ModConfigSpec.ConfigValue<String> REGION_COMPRESSION_MODE;
+    public static final ModConfigSpec.BooleanValue ENABLE_STARTUP_LOG_SPAM_FILTER;
+    public static final ModConfigSpec.BooleanValue ENABLE_LIGHT_TEXTURE_CACHE;
+    public static final ModConfigSpec.BooleanValue ENABLE_SHADOW_PASS_PARTICLE_SKIP;
+    public static final ModConfigSpec.BooleanValue ENABLE_IRIS_BLOB_SHADOW_SKIP;
+    public static final ModConfigSpec.BooleanValue ENABLE_NBT_INTERN_OPT;
+    public static final ModConfigSpec.IntValue NBT_KEY_MAX_CACHE_ENTRIES;
+    public static final ModConfigSpec.IntValue STRING_TAG_MAX_CACHE_ENTRIES;
+    public static final ModConfigSpec.BooleanValue ENABLE_LITERAL_CONTENTS_INTERN_OPT;
+    public static final ModConfigSpec.IntValue LITERAL_CONTENTS_MAX_CACHE_ENTRIES;
+    public static final ModConfigSpec.BooleanValue ENABLE_ENTITY_PUSH_THROTTLING;
+    public static final ModConfigSpec.IntValue ENTITY_PUSH_THROTTLE_DISTANCE;
+    public static final ModConfigSpec.BooleanValue ENABLE_SKY_FOG_SAMPLER_CACHE;
+    public static final ModConfigSpec.BooleanValue ENABLE_AETHER_RECIPE_RELOAD_SKIP;
+    public static final ModConfigSpec.BooleanValue ENABLE_ORACLE_INDEX_LAZY_EMBEDDINGS;
+    public static final ModConfigSpec.BooleanValue ENABLE_BIOME_LOOKUP_CACHE;
 
     private static volatile Map<String, String> earlyValues;
 
     static {
         ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
 
-        builder.comment("AtmMemOpt module toggles. Changes to Mixin toggles require a game restart.")
+        builder.comment("Master switches by effect category (RAM / GPU / CPU / LOAD / IO / DIAG). Disabling a category disables all features in that group. Changes require a game restart.")
+               .push("categories");
+
+        ENABLE_RAM_OPTIMIZATIONS = builder
+                .comment("[RAM] Master switch for all memory/heap deduplication and texture/shader cache release optimizations.")
+                .define("enableRamOptimizations", true);
+
+        ENABLE_GPU_OPTIMIZATIONS = builder
+                .comment("[GPU] Master switch for all rendering culling, Iris shader, lightmap, and sky/fog optimizations.")
+                .define("enableGpuOptimizations", true);
+
+        ENABLE_CPU_OPTIMIZATIONS = builder
+                .comment("[CPU] Master switch for all server TPS & entity/hopper tick optimizations.")
+                .define("enableCpuOptimizations", true);
+
+        ENABLE_LOAD_OPTIMIZATIONS = builder
+                .comment("[LOAD] Master switch for all startup, reload, recipe, JEI, KubeJS, Aether, and Oracle Index acceleration.")
+                .define("enableLoadOptimizations", true);
+
+        ENABLE_IO_OPTIMIZATIONS = builder
+                .comment("[IO] Master switch for all storage (LZ4 chunk compression) and disk log-spam suppression optimizations.")
+                .define("enableIoOptimizations", true);
+
+        ENABLE_DIAGNOSTICS = builder
+                .comment("[DIAG] Master switch for diagnostic/profiling tools (individual heavy diagnostics remain OFF by default).")
+                .define("enableDiagnostics", true);
+
+        AUTO_PURGE_HEAP_THRESHOLD_PERCENT = builder
+                .comment("[RAM] Event-driven JVM low-memory guard: automatically purges AtmMemOpt's bounded caches when Heap/Old-Gen usage exceeds this percentage (60s cooldown, 0 disables). Zero polling overhead.")
+                .defineInRange("autoPurgeHeapThresholdPercent", 88, 0, 98);
+
+        builder.pop();
+
+        builder.comment("Fine-grained per-feature toggles (all governed by [categories] master switches above). Changes to Mixin toggles require a game restart.")
                .push("modules");
 
         ENABLE_OWO_DERIVED_MAP_OPT = builder
@@ -496,8 +557,9 @@ public final class AtmMemOptConfig {
                 .define("enableJeiParallelAddRecipes", true);
 
         JEI_PARALLEL_CATEGORY_ALLOWLIST = builder
-                .comment("Module 34: Comma-separated recipe-type namespaces (e.g. minecraft,jei) eligible for parallel pre-computation; everything else uses the exact JEI sequential path. Default: minecraft only. Applied on config reload.")
-                .define("jeiParallelCategoryAllowlist", "minecraft");
+                .comment("Module 34: Comma-separated recipe-type namespaces (e.g. minecraft,create) eligible for parallel pre-computation; everything else uses the exact JEI sequential path. Categories that fail in a worker automatically fall back sequentially and are blocked for the rest of the JVM run. Applied on config reload.")
+                .define("jeiParallelCategoryAllowlist",
+                        "minecraft,farmersdelight,create,botanypots,xycraft_machines,irons_spellbooks,silentgear,generatorgalore,industrialforegoing,mekanism,ae2,enderio,immersiveengineering");
 
         ENABLE_RECIPE_MEMOIZATION = builder
                 .comment("Module 35 (World Load): Memoize decoded vanilla recipes in-JVM across reloads/world re-entry in RecipeManager.apply(). The whole cache is dropped when tags, packs, KubeJS scripts, mod versions or the MC version change; when any key input is unavailable everything is decoded fresh. Requires restart (mixin toggle read at startup).")
@@ -506,6 +568,86 @@ public final class AtmMemOptConfig {
         RECIPE_MEMO_MAX_ENTRIES = builder
                 .comment("Module 35: Maximum memoized recipe entries. The whole cache is cleared on overflow (never unbounded). 0 disables storing entries while diagnostics keep running. Applied on config reload.")
                 .defineInRange("recipeMemoMaxEntries", 131072, 0, 1048576);
+
+        ENABLE_KUBEJS_SKIP_ASSET_VALIDATION = builder
+                .comment("Module 36 (Startup / Disk I/O, KubeJS): Skip KubeFileResourcePack#scanForInvalidFiles dev-time filename walk (~5.2s of synchronous disk I/O over 2,094+ files on ATM10 launch). Requires restart (mixin toggle read at startup).")
+                .define("enableKubeJsSkipAssetValidation", true);
+
+        ENABLE_PARALLEL_JSON_RELOAD = builder
+                .comment("Module 37 (World Load / Reload): Parallelize JSON file reading and Gson parsing in SimpleJsonResourceReloadListener.scanDirectory for large directories (recipes, advancements, loot modifiers, etc.) while preserving vanilla insertion order. Requires restart (mixin toggle read at startup).")
+                .define("enableParallelJsonReload", true);
+
+        PARALLEL_JSON_RELOAD_MIN_FILES = builder
+                .comment("Module 37: Minimum JSON file count in a directory before parallel scanning is used. Applied on config reload.")
+                .defineInRange("parallelJsonReloadMinFiles", 256, 16, 100000);
+
+        ENABLE_REGION_COMPRESSION_OPT = builder
+                .comment("Module 38a (Storage / Chunk I/O): Configure MC 1.21.1's native RegionFileVersion for chunk saves (default 'lz4': 5-10x faster chunk save/load CPU & I/O, 100% vanilla-readable).")
+                .define("enableRegionCompressionOpt", true);
+
+        REGION_COMPRESSION_MODE = builder
+                .comment("Module 38a: Native RegionFileVersion mode ('lz4', 'deflate', or 'none'). Default 'lz4'.")
+                .define("regionCompressionMode", "lz4");
+
+        ENABLE_STARTUP_LOG_SPAM_FILTER = builder
+                .comment("Module 38b (Disk I/O / Startup): Suppress verified harmless high-volume INFO/WARN log spam (potionsmaster listResources, JEI AdvancedRegistration INFO, SoundEngine missing sounds, ClientRecipeBook unknown categories) to cut synchronous disk writes. Never suppresses ERROR/FATAL.")
+                .define("enableStartupLogSpamFilter", true);
+
+        ENABLE_LIGHT_TEXTURE_CACHE = builder
+                .comment("Module 39a (GPU / Client CPU): Cache LightTexture.updateLightTexture inputs and skip redundant 16x16 lightmap recalculation + glTexSubImage2D GPU uploads when lighting has not changed. Requires restart (mixin toggle read at startup).")
+                .define("enableLightTextureCache", true);
+
+        ENABLE_SHADOW_PASS_PARTICLE_SKIP = builder
+                .comment("Module 39b (GPU / Iris): Skip particle rendering during Iris shader shadow passes. Applied on config reload.")
+                .define("enableShadowPassParticleSkip", true);
+
+        ENABLE_IRIS_BLOB_SHADOW_SKIP = builder
+                .comment("Module 39c (GPU / Iris): Skip vanilla round entity blob shadows when an Iris shader pack is actively rendering dynamic shadows. Applied on config reload.")
+                .define("enableIrisBlobShadowSkip", true);
+
+        ENABLE_NBT_INTERN_OPT = builder
+                .comment("Module 40a/b (RAM): Intern short (<= 64 chars) CompoundTag keys and immutable StringTag values in bounded caches. Requires restart (mixin toggle read at startup).")
+                .define("enableNbtInternOpt", true);
+
+        NBT_KEY_MAX_CACHE_ENTRIES = builder
+                .comment("Module 40a: Maximum entries in the bounded NBT key intern cache (0 disables key interning). Applied on config reload.")
+                .defineInRange("nbtKeyMaxCacheEntries", 32768, 0, 262144);
+
+        STRING_TAG_MAX_CACHE_ENTRIES = builder
+                .comment("Module 40b: Maximum entries in the bounded weak StringTag intern cache (0 disables StringTag interning). Applied on config reload.")
+                .defineInRange("stringTagMaxCacheEntries", 65536, 0, 262144);
+
+        ENABLE_LITERAL_CONTENTS_INTERN_OPT = builder
+                .comment("Module 40c (RAM): Intern short (<= 64 chars) immutable PlainTextContents.LiteralContents instances in a bounded weak cache. Requires restart (mixin toggle read at startup).")
+                .define("enableLiteralContentsInternOpt", true);
+
+        LITERAL_CONTENTS_MAX_CACHE_ENTRIES = builder
+                .comment("Module 40c: Maximum entries in the bounded weak LiteralContents intern cache (0 disables caching). Applied on config reload.")
+                .defineInRange("literalContentsMaxCacheEntries", 65536, 0, 262144);
+
+        ENABLE_ENTITY_PUSH_THROTTLING = builder
+                .comment("Module 41 (Server TPS): Throttle LivingEntity#pushEntities() (per-tick AABB entity collision scan) to 1 in 4 ticks for distant non-critical entities. Requires restart (mixin toggle read at startup).")
+                .define("enableEntityPushThrottling", true);
+
+        ENTITY_PUSH_THROTTLE_DISTANCE = builder
+                .comment("Module 41: Distance (in blocks) beyond which non-critical entities throttle pushEntities() to 1 in 4 ticks. Applied on config reload.")
+                .defineInRange("entityPushThrottleDistance", 32, 16, 256);
+
+        ENABLE_SKY_FOG_SAMPLER_CACHE = builder
+                .comment("Module 42 (Client CPU / GPU): Cache 6x6x6 biome-blended CubicSampler results in ClientLevel#getSkyColor and FogRenderer#setupColor on a 0.25-block grid (eliminates up to 432 biome Voronoi lookups per frame). Requires restart (mixin toggle read at startup).")
+                .define("enableSkyFogSamplerCache", true);
+
+        ENABLE_AETHER_RECIPE_RELOAD_SKIP = builder
+                .comment("Module 43 (World Load / RAM, Aether): Skip Aether RecipeReloadListener#prepare(), which parses all 50,000+ recipe JSONs (~6.2s + hundreds of MB of garbage) even though its apply() ignores the parsed map and only clears FreezingBlock caches. Requires restart (mixin toggle read at startup).")
+                .define("enableAetherRecipeReloadSkip", true);
+
+        ENABLE_ORACLE_INDEX_LAZY_EMBEDDINGS = builder
+                .comment("Module 44 (Client Startup CPU + Native/Heap RAM, Oracle Index): Lazily defer starting Oracle Index's ONNX Runtime + AllMiniLmL6V2 neural-network embedding thread (~6.8s CPU + ~50-150 MB RAM at startup) until the player actually opens Oracle Index semantic search. Requires restart (mixin toggle read at startup).")
+                .define("enableOracleIndexLazyEmbeddings", true);
+
+        ENABLE_BIOME_LOOKUP_CACHE = builder
+                .comment("Module 45 ([CPU]): Exact 16-entry direct-mapped ThreadLocal cache on BiomeManager#getBiome(BlockPos) to avoid repeated 8-corner 3D Voronoi calculations for identical coordinates. Requires restart (mixin toggle read at startup).")
+                .define("enableBiomeLookupCache", true);
 
         builder.pop();
         SPEC = builder.build();

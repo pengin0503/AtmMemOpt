@@ -108,8 +108,6 @@ public final class StyleOptHelper {
         if (maxEntries <= 0) {
             return style;
         }
-        drainQueue();
-
         LookupStyleKey lookup = LOOKUP_KEY.get().set(colorValue, flags);
         KeyedStyleRef fastRef = CACHE.get(lookup);
         if (fastRef != null) {
@@ -121,6 +119,8 @@ public final class StyleOptHelper {
                 return cached;
             }
         }
+
+        drainQueue();
         if (CACHE.size() >= maxEntries) {
             return style;
         }

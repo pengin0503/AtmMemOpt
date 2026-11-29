@@ -119,10 +119,8 @@ public final class ResourceLocationOptHelper {
             return rl;
         }
 
-        drainQueue();
-
-        // Probe with a thread-local mutable key first; the ResLocKey + result holder are
-        // only allocated on the miss/insert path.
+        // Probe with a thread-local mutable key first; the ResLocKey + result holder +
+        // ReferenceQueue drain are only executed on the miss/insert path.
         String namespace = rl.getNamespace();
         String path = rl.getPath();
         LookupKey lookupKey = LOOKUP_KEY.get().set(namespace, path);
@@ -143,6 +141,8 @@ public final class ResourceLocationOptHelper {
                 return cached;
             }
         }
+
+        drainQueue();
 
         if (CACHE.size() >= maxEntries) {
             INSTANCE_CAP_REJECTIONS.increment();

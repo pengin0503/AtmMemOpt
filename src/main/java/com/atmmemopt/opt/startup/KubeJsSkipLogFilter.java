@@ -140,12 +140,14 @@ public final class KubeJsSkipLogFilter extends AbstractFilter {
     private static boolean enabled() {
         try {
             if (AtmMemOptConfig.isSpecLoaded()) {
-                return AtmMemOptConfig.ENABLE_KUBEJS_SKIP_LOG_OPT.get();
+                return AtmMemOptConfig.ENABLE_IO_OPTIMIZATIONS.get()
+                        && AtmMemOptConfig.ENABLE_KUBEJS_SKIP_LOG_OPT.get();
             }
         } catch (IllegalStateException ignored) {
             // Spec exists but is not populated yet - fall through to the early file read.
         }
-        return AtmMemOptConfig.getEarlyBoolean("enableKubeJsSkipLogOpt", true);
+        return AtmMemOptConfig.getEarlyBoolean("enableIoOptimizations", true)
+                && AtmMemOptConfig.getEarlyBoolean("enableKubeJsSkipLogOpt", true);
     }
 
     private static boolean kubeJsLoaded() {
@@ -167,8 +169,19 @@ public final class KubeJsSkipLogFilter extends AbstractFilter {
         if (event == null) {
             return Result.NEUTRAL;
         }
-        String message = event.getMessage() == null ? null : event.getMessage().getFormattedMessage();
-        if (!matches(event.getLoggerName(), event.getLevel(), message)) {
+        // Fast reject on level and logger name BEFORE formatting the Log4j2 message.
+        if (!Level.INFO.equals(event.getLevel()) || !LOGGER_NAME.equals(event.getLoggerName())) {
+            return Result.NEUTRAL;
+        }
+        String message;
+        try {
+            message = event.getMessage() == null ? null : event.getMessage().getFormattedMessage();
+        } catch (Throwable t) {
+            // Same guard as StartupLogSpamFilter: a malformed Message must never throw
+            // out of a Log4j2 filter and disrupt logging. Treat it as a non-match.
+            return Result.NEUTRAL;
+        }
+        if (message == null || !message.startsWith(PREFIX) || !message.endsWith(SUFFIX)) {
             return Result.NEUTRAL;
         }
         KubeJsSkipLogHelper.recordSuppressedConditions();

@@ -233,8 +233,6 @@ public final class DataComponentPatchOptHelper {
     }
 
     public static DataComponentPatch intern(DataComponentPatch patch) {
-        // Sweep stale keys on every call, including early-return / blacklisted patches.
-        drainQueue();
         if (patch == null) {
             return null;
         }
@@ -250,6 +248,7 @@ public final class DataComponentPatchOptHelper {
         if (maxEntries <= 0) {
             return patch;
         }
+        drainQueue();
 
         Reference2ObjectMap<DataComponentType<?>, Optional<?>> map = getPatchMap(patch);
         if (map == null || map.isEmpty()) {
