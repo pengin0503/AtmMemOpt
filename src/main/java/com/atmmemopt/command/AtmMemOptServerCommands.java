@@ -163,12 +163,8 @@ public final class AtmMemOptServerCommands {
                 ReloadProfiler.getJeiStuffLootSkipped()
         )).withStyle(ChatFormatting.GREEN));
 
-        boolean m8cCfg = AtmMemOptConfig.ENABLE_RELOAD_PROFILER.get();
-        sendAndLog(source, logBuf, Component.literal(String.format(
-                "M8c (Reload Profiler): %s | reloadProfiles=%d",
-                formatModuleState("M8c", m8cCfg),
-                ReloadProfiler.getReloadProfilesLogged()
-        )).withStyle(ChatFormatting.GREEN));
+        // m-07: M8c is classified DIAG (OptCategory.ofModule); its state and counter are
+        // shown once in the [DIAG] summary below instead of a separate LOAD-looking row.
 
         boolean m3Cfg = ModList.get().isLoaded("irons_spellbooks") && AtmMemOptConfig.ENABLE_IRONS_SPELL_CONTAINER_OPT.get();
         sendAndLog(source, logBuf, Component.literal(String.format(
@@ -469,9 +465,10 @@ public final class AtmMemOptServerCommands {
         )).withStyle(ChatFormatting.GREEN));
 
         sendAndLog(source, logBuf, Component.literal(String.format(
-                "[DIAG] %s (%d active) | reloadProfiles=%d, sampler=%s",
+                "[DIAG] %s (%d active) | m8c=%s, reloadProfiles=%d, sampler=%s",
                 AtmMemOptConfig.ENABLE_DIAGNOSTICS.get() ? "ON" : "OFF",
                 AtmMemOptMixinPlugin.getAppliedCount(com.atmmemopt.OptCategory.DIAG),
+                formatModuleState("M8c", AtmMemOptConfig.ENABLE_RELOAD_PROFILER.get()),
                 ReloadProfiler.getReloadProfilesLogged(),
                 StartupSampler.status()
         )).withStyle(ChatFormatting.AQUA));

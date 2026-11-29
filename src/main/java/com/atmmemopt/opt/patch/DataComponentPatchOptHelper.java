@@ -51,6 +51,8 @@ public final class DataComponentPatchOptHelper {
 
     private static final ConcurrentHashMap<Object, KeyedPatchRef> CACHE = new ConcurrentHashMap<>();
     private static final ReferenceQueue<DataComponentPatch> QUEUE = new ReferenceQueue<>();
+    /** M-08: enqueued when a Holder held weakly by a MultiPatchKey is collected. */
+    private static final ReferenceQueue<Object> KEY_PART_QUEUE = new ReferenceQueue<>();
     private static final ThreadLocal<LookupSinglePatchKey> SINGLE_LOOKUP =
             ThreadLocal.withInitial(LookupSinglePatchKey::new);
 
@@ -335,7 +337,9 @@ public final class DataComponentPatchOptHelper {
                     }
                     boolean idMode = mode == MODE_IDENTITY;
                     types[idx] = t;
-                    values[idx] = idMode ? new WeakReference<>(raw) : raw;
+                    // M-08: identity-mode parts are weak keys; register them so a collected
+                    // Holder evicts the whole multi-entry key instead of lingering in CACHE.
+                    values[idx] = idMode ? new KeyedValueRef(raw, KEY_PART_QUEUE) : raw;
                     identities[idx] = idMode;
                     idx++;
                     int valHash = idMode ? System.identityHashCode(raw) : Objects.hashCode(raw);
@@ -343,6 +347,11 @@ public final class DataComponentPatchOptHelper {
                 }
                 estimatedBytes = est > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) est;
                 key = new MultiPatchKey(types, values, identities, orderIndependentHash);
+                for (Object value : values) {
+                    if (value instanceof KeyedValueRef part) {
+                        part.owner = (MultiPatchKey) key;
+                    }
+                }
 
                 KeyedPatchRef fastRef = CACHE.get(key);
                 if (fastRef != null) {
@@ -407,6 +416,9 @@ public final class DataComponentPatchOptHelper {
         while (QUEUE.poll() != null) {
             // drain
         }
+        while (KEY_PART_QUEUE.poll() != null) {
+            // drain
+        }
         return removed;
     }
 
@@ -427,6 +439,26 @@ public final class DataComponentPatchOptHelper {
             });
             if (removed[0]) {
                 PAYLOAD_BYTES.add(-keyed.estimatedBytes);
+            }
+        }
+        // M-08: a collected Holder part makes an identity-mode MultiPatchKey unmatchable.
+        // Remove only the mapping whose value ref still belongs to that exact key object.
+        Reference<?> keyPart;
+        while ((keyPart = KEY_PART_QUEUE.poll()) != null) {
+            Object owner = ((KeyedValueRef) keyPart).owner;
+            if (owner == null) {
+                continue;
+            }
+            final KeyedPatchRef[] dropped = new KeyedPatchRef[1];
+            CACHE.computeIfPresent(owner, (k, v) -> {
+                if (v.key == k) {
+                    dropped[0] = v;
+                    return null;
+                }
+                return v;
+            });
+            if (dropped[0] != null) {
+                PAYLOAD_BYTES.add(-dropped[0].estimatedBytes);
             }
         }
     }
@@ -611,6 +643,15 @@ public final class DataComponentPatchOptHelper {
                 return a != null && a == other.value();
             }
             return Objects.equals(this.value, other.value());
+        }
+    }
+
+    /** Weak identity-mode key part that remembers its multi-entry key when enqueued. */
+    private static final class KeyedValueRef extends WeakReference<Object> {
+        MultiPatchKey owner;
+
+        KeyedValueRef(Object referent, ReferenceQueue<Object> queue) {
+            super(referent, queue);
         }
     }
 

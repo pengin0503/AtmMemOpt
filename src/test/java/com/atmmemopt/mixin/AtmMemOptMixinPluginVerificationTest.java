@@ -96,6 +96,36 @@ class AtmMemOptMixinPluginVerificationTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void directlyAppliedIoModulesAreCounted() throws Exception {
+        Set<String> applied = moduleSet("APPLIED_MODULES");
+        Field byCategory = AtmMemOptMixinPlugin.class.getDeclaredField("APPLIED_BY_CATEGORY");
+        byCategory.setAccessible(true);
+        java.util.Map<com.atmmemopt.OptCategory, Set<String>> categories =
+                (java.util.Map<com.atmmemopt.OptCategory, Set<String>>) byCategory.get(null);
+        Set<String> io = categories.get(com.atmmemopt.OptCategory.IO);
+        // Manual JVM route has no FMLPaths; supply the early-read value directly.
+        Field early = com.atmmemopt.config.AtmMemOptConfig.class.getDeclaredField("earlyValues");
+        early.setAccessible(true);
+        Object previous = early.get(null);
+        early.set(null, java.util.Map.of("enableIoOptimizations", "true"));
+        int before = AtmMemOptMixinPlugin.getAppliedCount(com.atmmemopt.OptCategory.IO);
+        try {
+            AtmMemOptMixinPlugin.recordDirectlyApplied("M38a");
+            AtmMemOptMixinPlugin.recordDirectlyApplied("M38b");
+            assertTrue(AtmMemOptMixinPlugin.isModuleApplied("M38a"));
+            assertTrue(AtmMemOptMixinPlugin.isModuleApplied("M38b"));
+            assertEquals(before + 2, AtmMemOptMixinPlugin.getAppliedCount(com.atmmemopt.OptCategory.IO));
+        } finally {
+            io.remove("M38a");
+            io.remove("M38b");
+            applied.remove("M38a");
+            applied.remove("M38b");
+            early.set(null, previous);
+        }
+    }
+
+    @Test
     void degradedMarkerIsAppendedAndKeepsExistingFormats() throws Exception {
         Set<String> applied = moduleSet("APPLIED_MODULES");
         Set<String> degraded = moduleSet("DEGRADED_MODULES");

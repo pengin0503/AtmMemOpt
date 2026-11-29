@@ -91,8 +91,15 @@ class Wave5OptimizationsTest {
         assertFalse(StartupLogSpamFilter.shouldSuppress("potionsmaster", Level.ERROR, "listResources called: packType=SERVER_DATA"));
         assertFalse(StartupLogSpamFilter.shouldSuppress("potionsmaster", Level.INFO, "Recipe registration complete"));
 
-        assertTrue(StartupLogSpamFilter.shouldSuppress("mezz.jei.library.load.registration.AdvancedRegistration", Level.INFO, "Registered something"));
-        assertFalse(StartupLogSpamFilter.shouldSuppress("mezz.jei.library.load.registration.AdvancedRegistration", Level.WARN, "Real warning"));
+        // M-09: only the observed spam prefixes are suppressed; other INFO now passes through.
+        for (String prefix : StartupLogSpamFilter.JEI_SUPPRESSED_PREFIXES) {
+            assertTrue(StartupLogSpamFilter.shouldSuppress(
+                    StartupLogSpamFilter.LOGGER_JEI_ADVANCED_REGISTRATION, Level.INFO, prefix + " foo"));
+        }
+        assertFalse(StartupLogSpamFilter.shouldSuppress(
+                StartupLogSpamFilter.LOGGER_JEI_ADVANCED_REGISTRATION, Level.INFO, "Registered something"));
+        assertFalse(StartupLogSpamFilter.shouldSuppress(
+                StartupLogSpamFilter.LOGGER_JEI_ADVANCED_REGISTRATION, Level.WARN, "Real warning"));
 
         assertTrue(StartupLogSpamFilter.shouldSuppress("net.minecraft.client.sounds.SoundEngine", Level.WARN, "Missing sound for event: foo:bar"));
         assertFalse(StartupLogSpamFilter.shouldSuppress("net.minecraft.client.sounds.SoundEngine", Level.ERROR, "Missing sound for event: foo:bar"));
@@ -114,6 +121,20 @@ class Wave5OptimizationsTest {
         LogEvent good = logEvent("potionsmaster", Level.INFO,
                 new SimpleMessage("listResources called: SERVER_DATA"));
         assertEquals(Filter.Result.DENY, newFilter(StartupLogSpamFilter.class).filter(good));
+    }
+
+    @Test
+    void m38bOtherJeiInfoPassesAndOnlySpamCounts() throws Exception {
+        StartupLogSpamFilter filter = newFilter(StartupLogSpamFilter.class);
+        long before = StartupLogSpamFilter.getSuppressedCount();
+        assertEquals(Filter.Result.NEUTRAL, filter.filter(logEvent(
+                StartupLogSpamFilter.LOGGER_JEI_ADVANCED_REGISTRATION, Level.INFO,
+                new SimpleMessage("Registered something"))));
+        assertEquals(before, StartupLogSpamFilter.getSuppressedCount(), "non-spam INFO must not be counted");
+        assertEquals(Filter.Result.DENY, filter.filter(logEvent(
+                StartupLogSpamFilter.LOGGER_JEI_ADVANCED_REGISTRATION, Level.INFO,
+                new SimpleMessage(StartupLogSpamFilter.JEI_SUPPRESSED_PREFIXES[0] + " foo"))));
+        assertEquals(before + 1, StartupLogSpamFilter.getSuppressedCount(), "spam prefix must still be counted");
     }
 
     @Test

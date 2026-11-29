@@ -27,6 +27,8 @@ public final class ItemEnchantmentsOptHelper {
 
     private static final ConcurrentHashMap<Object, KeyedEnchantRef> CACHE = new ConcurrentHashMap<>();
     private static final ReferenceQueue<ItemEnchantments> QUEUE = new ReferenceQueue<>();
+    /** M-08: enqueued when a Holder referenced by a multi-entry key is collected. */
+    private static final ReferenceQueue<Holder<Enchantment>> HOLDER_KEY_QUEUE = new ReferenceQueue<>();
     private static final ThreadLocal<LookupSingleEnchantKey> SINGLE_LOOKUP =
             ThreadLocal.withInitial(LookupSingleEnchantKey::new);
 
@@ -180,6 +182,9 @@ public final class ItemEnchantmentsOptHelper {
         while (QUEUE.poll() != null) {
             // drain
         }
+        while (HOLDER_KEY_QUEUE.poll() != null) {
+            // drain
+        }
         return removed;
     }
 
@@ -188,6 +193,16 @@ public final class ItemEnchantmentsOptHelper {
         while ((ref = QUEUE.poll()) != null) {
             KeyedEnchantRef keyed = (KeyedEnchantRef) ref;
             CACHE.remove(keyed.key, keyed);
+        }
+        // M-08: a collected Holder referenced by a MultiEnchantKey makes its key unmatchable
+        // long before its value ref is collected. Drop the exact (key, value-ref) mapping.
+        Reference<? extends Holder<Enchantment>> keyPart;
+        while ((keyPart = HOLDER_KEY_QUEUE.poll()) != null) {
+            Object owner = ((KeyedHolderRef) keyPart).owner;
+            if (owner == null) {
+                continue;
+            }
+            CACHE.computeIfPresent(owner, (k, valueRef) -> valueRef.key == k ? null : valueRef);
         }
     }
 
@@ -345,6 +360,15 @@ public final class ItemEnchantmentsOptHelper {
         }
     }
 
+    /** Weak key part that remembers the multi-entry key it belongs to when enqueued. */
+    private static final class KeyedHolderRef extends WeakReference<Holder<Enchantment>> {
+        MultiEnchantKey owner;
+
+        KeyedHolderRef(Holder<Enchantment> referent, ReferenceQueue<Holder<Enchantment>> queue) {
+            super(referent, queue);
+        }
+    }
+
     private static final class MultiEnchantKey {
         final boolean showInTooltip;
         final WeakReference<Holder<Enchantment>>[] holderRefs;
@@ -374,13 +398,18 @@ public final class ItemEnchantmentsOptHelper {
             for (Object2IntMap.Entry<Holder<Enchantment>> entry : map.object2IntEntrySet()) {
                 Holder<Enchantment> h = entry.getKey();
                 int lvl = entry.getIntValue();
-                refs[idx] = new WeakReference<>(h);
+                // M-08: register every weak key part so a dead Holder can evict its whole key.
+                refs[idx] = new KeyedHolderRef(h, HOLDER_KEY_QUEUE);
                 levels[idx] = lvl;
                 idx++;
                 orderIndependentHash += System.identityHashCode(h) * 31 + lvl;
             }
 
-            return new MultiEnchantKey(showInTooltip, refs, levels, orderIndependentHash);
+            MultiEnchantKey key = new MultiEnchantKey(showInTooltip, refs, levels, orderIndependentHash);
+            for (WeakReference<Holder<Enchantment>> ref : refs) {
+                ((KeyedHolderRef) ref).owner = key;
+            }
+            return key;
         }
 
         @Override
