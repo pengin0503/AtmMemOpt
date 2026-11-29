@@ -227,6 +227,14 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
                     && AtmMemOptConfig.getEarlyBoolean("enableJeiUidMemoization", true));
         }
 
+        // Module 34 (Client, JEI): parallel per-recipe pre-computation in addRecipes.
+        // Must precede the generic jei.* branch below (which gates Module 28).
+        if (relative.equals("jei.JeiAddRecipesParallelMixin")
+                || relative.equals("jei.JeiRecipeMapUidOverrideMixin")) {
+            return recordAndReturn("M34", isModPresent("jei")
+                    && AtmMemOptConfig.getEarlyBoolean("enableJeiParallelAddRecipes", true));
+        }
+
         // Module 28 (Client, JEI): NormalizedTypedItem / NormalizedTypedItemStack deduplication
         if (relative.startsWith("jei.")) {
             return recordAndReturn("M28", isModPresent("jei")

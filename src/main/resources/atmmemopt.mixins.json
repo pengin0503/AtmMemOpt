@@ -22,7 +22,9 @@
     "jei.JeiTypedItemStackMixin",
     "jei.JeiFuelRecipeCacheMixin",
     "jei.JeiItemStackUidCacheMixin",
-    "jei.JeiRegistrationWindowMixin"
+    "jei.JeiRegistrationWindowMixin",
+    "jei.JeiAddRecipesParallelMixin",
+    "jei.JeiRecipeMapUidOverrideMixin"
   ],
   "compatibilityLevel": "JAVA_21",
   "injectors": {

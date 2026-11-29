@@ -11,6 +11,7 @@ import com.atmmemopt.opt.irons.SpellContainerOptHelper;
 import com.atmmemopt.opt.model.BakedQuadOptHelper;
 import com.atmmemopt.opt.model.ModelBakeryAuditHelper;
 import com.atmmemopt.opt.model.ModelVertexOptHelper;
+import com.atmmemopt.opt.jei.JeiParallelAddRecipesHelper;
 import com.atmmemopt.opt.jei.JeiFuelRecipeCacheHelper;
 import com.atmmemopt.opt.jei.JeiTypedItemStackOptHelper;
 import com.atmmemopt.opt.jei.JeiUidMemoizationHelper;
@@ -110,6 +111,7 @@ public class AtmMemOpt {
         RecipeParallelDecodeHelper.resetDiag();
         if (FMLEnvironment.dist == Dist.CLIENT && ModList.get().isLoaded("jei")) {
             JeiUidMemoBridge.clearCache();
+            JeiParallelBridge.resetDiag();
         }
         // Strong Class keys in the render diag maps must not survive logout/server stop.
         BerCullingHelper.clearClassStats();
@@ -202,6 +204,7 @@ public class AtmMemOpt {
             JeiTypedItemStackOptHelper.refreshConfig();
             if (ModList.get().isLoaded("jei")) {
                 JeiUidMemoBridge.refreshConfig();
+                JeiParallelBridge.refreshConfig();
             }
             FontNativeImageHelper.refreshConfig();
             ModelBakeryAuditHelper.refreshConfig();
@@ -220,6 +223,17 @@ public class AtmMemOpt {
 
         private static void clearCache() {
             JeiUidMemoizationHelper.clearCache();
+        }
+    }
+
+    /** Lazy bridge for M34; keeps JEI API types off a dedicated server / JEI-less client. */
+    private static final class JeiParallelBridge {
+        private static void refreshConfig() {
+            JeiParallelAddRecipesHelper.refreshConfig();
+        }
+
+        private static void resetDiag() {
+            JeiParallelAddRecipesHelper.resetDiag();
         }
     }
 }

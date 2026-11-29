@@ -105,6 +105,8 @@ public final class AtmMemOptConfig {
     public static final ModConfigSpec.ConfigValue<String> PARALLEL_RECIPE_DECODE_BLOCKLIST;
     public static final ModConfigSpec.BooleanValue ENABLE_JEI_UID_MEMOIZATION;
     public static final ModConfigSpec.IntValue JEI_UID_CACHE_MAX_ENTRIES;
+    public static final ModConfigSpec.BooleanValue ENABLE_JEI_PARALLEL_ADD_RECIPES;
+    public static final ModConfigSpec.ConfigValue<String> JEI_PARALLEL_CATEGORY_ALLOWLIST;
 
     private static volatile Map<String, String> earlyValues;
 
@@ -486,6 +488,14 @@ public final class AtmMemOptConfig {
         JEI_UID_CACHE_MAX_ENTRIES = builder
                 .comment("Module 33: Maximum entries in the JEI UID weak cache. 0 disables caching while keeping diagnostics. Applied on config reload.")
                 .defineInRange("jeiUidCacheMaxEntries", 65536, 0, 524288);
+
+        ENABLE_JEI_PARALLEL_ADD_RECIPES = builder
+                .comment("Module 34 (Client, JEI): Parallelize only the per-recipe pre-computation inside RecipeManagerInternal.addRecipes; the merge into shared maps stays sequential in original order. Only namespaces on the allowlist use the parallel path, and categories that fail in a worker are blocked for the rest of the JVM run. Requires restart (mixin toggle read at startup).")
+                .define("enableJeiParallelAddRecipes", true);
+
+        JEI_PARALLEL_CATEGORY_ALLOWLIST = builder
+                .comment("Module 34: Comma-separated recipe-type namespaces (e.g. minecraft,jei) eligible for parallel pre-computation; everything else uses the exact JEI sequential path. Default: minecraft only. Applied on config reload.")
+                .define("jeiParallelCategoryAllowlist", "minecraft");
 
         builder.pop();
         SPEC = builder.build();
