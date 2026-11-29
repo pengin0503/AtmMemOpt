@@ -20,12 +20,15 @@ import com.atmmemopt.opt.render.ParticleCullingHelper;
 import com.atmmemopt.opt.render.UnfocusedFpsLimitHelper;
 import com.atmmemopt.opt.resloc.ResourceLocationOptHelper;
 import com.atmmemopt.opt.shapes.VoxelShapeOptHelper;
+import com.atmmemopt.opt.startup.KubeJsSkipLogFilter;
 import com.atmmemopt.opt.startup.ReloadProfiler;
+import com.atmmemopt.opt.startup.StartupSampler;
 import com.atmmemopt.opt.tags.TagEntryOptHelper;
 import com.atmmemopt.opt.text.StyleOptHelper;
 import com.atmmemopt.opt.tick.EntityMergeOptHelper;
 import com.atmmemopt.opt.tick.MobAiThrottleHelper;
 import com.mojang.logging.LogUtils;
+import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
@@ -38,6 +41,7 @@ import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.RegisterClientCommandsEvent;
 import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
+import net.neoforged.neoforge.client.event.ScreenEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.TagsUpdatedEvent;
@@ -50,6 +54,14 @@ public class AtmMemOpt {
     public static final Logger LOGGER = LogUtils.getLogger();
 
     public AtmMemOpt(IEventBus modEventBus, ModContainer modContainer) {
+        // M31 (diagnostics): earliest observable point for the startup sampler. Self-gates
+        // on the early-read enableStartupSampler flag (default OFF) and the physical client.
+        StartupSampler.start();
+
+        // M29 extension: install before KubeJS loads its server scripts/datapacks. install()
+        // self-gates on KubeJS presence and the early-read value of enableKubeJsSkipLogOpt.
+        KubeJsSkipLogFilter.install();
+
         modContainer.registerConfig(ModConfig.Type.COMMON, AtmMemOptConfig.SPEC, "atmmemopt-common.toml");
 
         modEventBus.addListener((ModConfigEvent.Loading event) -> refreshCachedConfig(event.getConfig()));
@@ -77,6 +89,7 @@ public class AtmMemOpt {
             ClientInit.register(modEventBus);
         }
 
+        StartupSampler.recordMarker("AtmMemOpt constructor end");
         LOGGER.info("AtmMemOpt initialized.");
     }
 
@@ -105,6 +118,7 @@ public class AtmMemOpt {
         ClimateParameterOptHelper.refreshConfig();
         TagEntryOptHelper.refreshConfig();
         ReloadProfiler.refreshConfig();
+        KubeJsSkipLogFilter.refreshConfig();
         StyleOptHelper.refreshConfig();
         if (ModList.get().isLoaded("irons_spellbooks")) {
             IronsCacheBridge.refreshConfig();
@@ -130,6 +144,14 @@ public class AtmMemOpt {
         private static void register(IEventBus modEventBus) {
             NeoForge.EVENT_BUS.addListener((RegisterClientCommandsEvent event) ->
                     AtmMemOptCommands.register(event.getDispatcher()));
+            if (AtmMemOptConfig.getEarlyBoolean("enableStartupSampler", false)) {
+                // TitleScreen#init marks the end of the observable startup window for M31.
+                NeoForge.EVENT_BUS.addListener((ScreenEvent.Init.Post event) -> {
+                    if (event.getScreen() instanceof TitleScreen) {
+                        StartupSampler.onTitleScreen();
+                    }
+                });
+            }
             NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut event) -> {
                 clearWorldScopedCaches();
                 BakedQuadOptHelper.clearCache();

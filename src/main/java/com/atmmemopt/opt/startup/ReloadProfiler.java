@@ -26,6 +26,8 @@ import java.util.concurrent.atomic.LongAdder;
 public final class ReloadProfiler {
     private static final LongAdder JEISTUFF_LOOT_SKIPPED = new LongAdder();
     private static final AtomicLong RELOAD_PROFILES_LOGGED = new AtomicLong();
+    /** M31: only the first reload session is marked (no-op unless the sampler is active). */
+    private static final AtomicLong FIRST_RELOAD_SESSION = new AtomicLong();
 
     private static final LongAdder AUDIT_SESSIONS = new LongAdder();
     private static final LongAdder AUDIT_SAMPLES = new LongAdder();
@@ -98,7 +100,11 @@ public final class ReloadProfiler {
         for (PreparableReloadListener delegate : listeners) {
             wrapped.add(new TimedReloadListener(delegate, timings, audit));
         }
-        return new Session(wrapped, timings, System.nanoTime(), audit);
+        boolean first = FIRST_RELOAD_SESSION.compareAndSet(0L, 1L);
+        if (first) {
+            StartupSampler.recordMarker("first resource/datapack reload start");
+        }
+        return new Session(wrapped, timings, System.nanoTime(), audit, first);
     }
 
     public static final class Session {
@@ -106,16 +112,21 @@ public final class ReloadProfiler {
         private final ConcurrentLinkedQueue<ListenerTiming> timings;
         private final long startNanos;
         private final boolean audit;
+        private final boolean firstSession;
 
         Session(List<PreparableReloadListener> wrappedListeners, ConcurrentLinkedQueue<ListenerTiming> timings,
-                long startNanos, boolean audit) {
+                long startNanos, boolean audit, boolean firstSession) {
             this.wrappedListeners = wrappedListeners;
             this.timings = timings;
             this.startNanos = startNanos;
             this.audit = audit;
+            this.firstSession = firstSession;
         }
 
         public void logTop10() {
+            if (firstSession) {
+                StartupSampler.recordMarker("first resource/datapack reload end");
+            }
             long totalWallMs = (System.nanoTime() - startNanos) / 1_000_000L;
             List<ListenerTiming> list = new ArrayList<>(timings);
             list.sort(Comparator.comparingLong(ListenerTiming::totalMs).reversed());
@@ -161,6 +172,9 @@ public final class ReloadProfiler {
 
         /** Failed reloads are reported but do not count as profiled, completed reloads. */
         public void logFailure(Throwable error) {
+            if (firstSession) {
+                StartupSampler.recordMarker("first resource/datapack reload end (failed)");
+            }
             AtmMemOpt.LOGGER.warn("[AtmMemOpt] Resource/Datapack Reload failed in {} ms: {}",
                     (System.nanoTime() - startNanos) / 1_000_000L, error);
         }

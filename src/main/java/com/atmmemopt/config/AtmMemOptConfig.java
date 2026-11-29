@@ -99,6 +99,7 @@ public final class AtmMemOptConfig {
     public static final ModConfigSpec.IntValue JEI_TYPED_ITEM_STACK_MAX_CACHE_ENTRIES;
     public static final ModConfigSpec.BooleanValue ENABLE_KUBEJS_SKIP_LOG_OPT;
     public static final ModConfigSpec.BooleanValue ENABLE_HOPPER_OPT;
+    public static final ModConfigSpec.BooleanValue ENABLE_STARTUP_SAMPLER;
 
     private static volatile Map<String, String> earlyValues;
 
@@ -456,6 +457,10 @@ public final class AtmMemOptConfig {
         ENABLE_HOPPER_OPT = builder
                 .comment("Module 30 (Server TPS): Skip HopperBlockEntity#getEntityContainer AABB entity scans when the target block is a full solid collision block. Requires restart (mixin toggle read at startup).")
                 .define("enableHopperOpt", true);
+
+        ENABLE_STARTUP_SAMPLER = builder
+                .comment("Module 31 (Diagnostics, default OFF): Sample ALL thread stacks every 50ms from AtmMemOpt's constructor until the title screen (or a 240s timeout) and write a bounded aggregate to logs/atmmemopt-startup-samples.txt. Requires restart (read at mod construction).")
+                .define("enableStartupSampler", false);
 
         builder.pop();
         SPEC = builder.build();
