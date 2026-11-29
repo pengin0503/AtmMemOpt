@@ -103,6 +103,8 @@ public final class AtmMemOptConfig {
     public static final ModConfigSpec.BooleanValue ENABLE_PARALLEL_RECIPE_DECODE;
     public static final ModConfigSpec.IntValue PARALLEL_RECIPE_DECODE_MIN_RECIPES;
     public static final ModConfigSpec.ConfigValue<String> PARALLEL_RECIPE_DECODE_BLOCKLIST;
+    public static final ModConfigSpec.BooleanValue ENABLE_JEI_UID_MEMOIZATION;
+    public static final ModConfigSpec.IntValue JEI_UID_CACHE_MAX_ENTRIES;
 
     private static volatile Map<String, String> earlyValues;
 
@@ -476,6 +478,14 @@ public final class AtmMemOptConfig {
         PARALLEL_RECIPE_DECODE_BLOCKLIST = builder
                 .comment("Module 32: Comma-separated recipe serializer type ids (e.g. kubejs:shaped,create:sequenced_assembly) that must always be decoded sequentially. Types that fail in a parallel worker are also learned into an in-memory (per-JVM) blocklist. Applied on config reload.")
                 .define("parallelRecipeDecodeBlocklist", "");
+
+        ENABLE_JEI_UID_MEMOIZATION = builder
+                .comment("Module 33 (Client, JEI): Memoize ItemStack UIDs during JEI registration only, with a bounded weak cache discarded at registration end/restart. Requires restart (mixin toggle read at startup).")
+                .define("enableJeiUidMemoization", true);
+
+        JEI_UID_CACHE_MAX_ENTRIES = builder
+                .comment("Module 33: Maximum entries in the JEI UID weak cache. 0 disables caching while keeping diagnostics. Applied on config reload.")
+                .defineInRange("jeiUidCacheMaxEntries", 65536, 0, 524288);
 
         builder.pop();
         SPEC = builder.build();

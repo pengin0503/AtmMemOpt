@@ -12,6 +12,7 @@ import com.atmmemopt.opt.model.BakedQuadOptHelper;
 import com.atmmemopt.opt.model.ModelVertexOptHelper;
 import com.atmmemopt.opt.jei.JeiFuelRecipeCacheHelper;
 import com.atmmemopt.opt.jei.JeiTypedItemStackOptHelper;
+import com.atmmemopt.opt.jei.JeiUidMemoizationHelper;
 import com.atmmemopt.opt.patch.DataComponentPatchOptHelper;
 import com.atmmemopt.opt.render.BerCullingHelper;
 import com.atmmemopt.opt.render.EntityCullingHelper;
@@ -71,6 +72,10 @@ public final class AtmMemOptCommands {
                                                 .executes(ctx -> executeEntityDiagReset(ctx.getSource()))))
                                 .then(Commands.literal("sprites")
                                         .executes(ctx -> executeSpritesDiagReport(ctx.getSource())))
+                                .then(Commands.literal("jei-uid")
+                                        .executes(ctx -> executeJeiUidDiagReport(ctx.getSource()))
+                                        .then(Commands.literal("reset")
+                                                .executes(ctx -> executeJeiUidDiagReset(ctx.getSource()))))
                                 .then(Commands.literal("all")
                                         .executes(ctx -> executeAllDiagnostics(ctx.getSource()))))
         );
@@ -206,6 +211,17 @@ public final class AtmMemOptCommands {
                 JeiTypedItemStackOptHelper.getEvictions()
         )).withStyle(ChatFormatting.GREEN));
 
+        if (ModList.get().isLoaded("jei")) {
+            boolean m33Cfg = AtmMemOptConfig.ENABLE_JEI_UID_MEMOIZATION.get();
+            sendAndLog(source, logBuf, Component.literal(String.format(
+                    "M33 (JEI UID memo): %s | %s | distinctUid[Ingredient=%d,Recipe=%d] (compare ON vs OFF: must match)",
+                    AtmMemOptServerCommands.formatModuleState("M33", m33Cfg),
+                    JeiUidMemoBridge.status(),
+                    JeiUidMemoBridge.distinctIngredientUids(),
+                    JeiUidMemoBridge.distinctRecipeUids()
+            )).withStyle(ChatFormatting.GREEN));
+        }
+
         AtmMemOpt.LOGGER.info("\n{}", logBuf);
         return 1;
     }
@@ -304,13 +320,14 @@ public final class AtmMemOptCommands {
         if (FMLEnvironment.dist == Dist.CLIENT) {
             JeiFuelRecipeCacheHelper.clearCache();
         }
+        int m33Cleared = ModList.get().isLoaded("jei") ? JeiUidMemoBridge.clearCache() : 0;
         // M32: diagnostic snapshot only; the learned blocklist is preserved on purpose.
         RecipeParallelDecodeHelper.resetDiag();
 
         Component msg = Component.literal(String.format(
-                "[AtmMemOpt] Purged caches: M3=%d, M4=%d, M6=%d, M7=%d, M10=%d, M12=%d, M13=%d, M15=%d, M16=%d, M22=%d, M27=%d, M28=%d",
+                "[AtmMemOpt] Purged caches: M3=%d, M4=%d, M6=%d, M7=%d, M10=%d, M12=%d, M13=%d, M15=%d, M16=%d, M22=%d, M27=%d, M28=%d, M33=%d",
                 m3Cleared, m4Cleared, m6Cleared, m7Cleared, m10Cleared, m12Cleared, m13Cleared, m15Cleared, m16Cleared,
-                m22Cleared, m27Cleared, m28Cleared
+                m22Cleared, m27Cleared, m28Cleared, m33Cleared
         )).withStyle(ChatFormatting.GREEN);
         source.sendSuccess(() -> msg, false);
         AtmMemOpt.LOGGER.info("{}", msg.getString());
@@ -417,6 +434,34 @@ public final class AtmMemOptCommands {
         return 1;
     }
 
+    private static int executeJeiUidDiagReport(CommandSourceStack source) {
+        if (!ModList.get().isLoaded("jei")) {
+            source.sendSuccess(() -> Component.literal(
+                    "[AtmMemOpt] JEI is not loaded."
+            ).withStyle(ChatFormatting.RED), false);
+            return 0;
+        }
+        String report = "[AtmMemOpt] " + JeiUidMemoBridge.status();
+        Component msg = Component.literal(report).withStyle(ChatFormatting.GOLD);
+        source.sendSuccess(() -> msg, false);
+        AtmMemOpt.LOGGER.info("{}", report);
+        return 1;
+    }
+
+    private static int executeJeiUidDiagReset(CommandSourceStack source) {
+        if (!ModList.get().isLoaded("jei")) {
+            source.sendSuccess(() -> Component.literal(
+                    "[AtmMemOpt] JEI is not loaded."
+            ).withStyle(ChatFormatting.RED), false);
+            return 0;
+        }
+        JeiUidMemoBridge.resetDiag();
+        source.sendSuccess(() -> Component.literal(
+                "[AtmMemOpt] JEI UID memoization diagnostics cleared."
+        ).withStyle(ChatFormatting.GREEN), false);
+        return 1;
+    }
+
     private static int executeAllDiagnostics(CommandSourceStack source) {
         executeStatus(source);
         executeSpritesDiagReport(source);
@@ -438,5 +483,28 @@ public final class AtmMemOptCommands {
             return "N/A";
         }
         return String.format("%.1f MB", bytes / (1024.0 * 1024.0));
+    }
+
+    /** Lazy bridge; only initialized when JEI is actually loaded (JEI API types in helper). */
+    private static final class JeiUidMemoBridge {
+        private static String status() {
+            return JeiUidMemoizationHelper.status();
+        }
+
+        private static int distinctIngredientUids() {
+            return JeiUidMemoizationHelper.getDistinctIngredientUids();
+        }
+
+        private static int distinctRecipeUids() {
+            return JeiUidMemoizationHelper.getDistinctRecipeUids();
+        }
+
+        private static int clearCache() {
+            return JeiUidMemoizationHelper.clearCache();
+        }
+
+        private static void resetDiag() {
+            JeiUidMemoizationHelper.resetDiag();
+        }
     }
 }

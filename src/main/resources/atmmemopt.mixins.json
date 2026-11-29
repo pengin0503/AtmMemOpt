@@ -20,7 +20,9 @@
     "bakery.ModelBakeryMixin",
     "jei.JeiNormalizedTypedItemStackMixin",
     "jei.JeiTypedItemStackMixin",
-    "jei.JeiFuelRecipeCacheMixin"
+    "jei.JeiFuelRecipeCacheMixin",
+    "jei.JeiItemStackUidCacheMixin",
+    "jei.JeiRegistrationWindowMixin"
   ],
   "compatibilityLevel": "JAVA_21",
   "injectors": {

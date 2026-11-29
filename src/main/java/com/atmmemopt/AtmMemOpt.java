@@ -13,6 +13,7 @@ import com.atmmemopt.opt.model.ModelBakeryAuditHelper;
 import com.atmmemopt.opt.model.ModelVertexOptHelper;
 import com.atmmemopt.opt.jei.JeiFuelRecipeCacheHelper;
 import com.atmmemopt.opt.jei.JeiTypedItemStackOptHelper;
+import com.atmmemopt.opt.jei.JeiUidMemoizationHelper;
 import com.atmmemopt.opt.patch.DataComponentPatchOptHelper;
 import com.atmmemopt.opt.render.BerCullingHelper;
 import com.atmmemopt.opt.render.EntityCullingHelper;
@@ -86,6 +87,9 @@ public class AtmMemOpt {
             if (FMLEnvironment.dist == Dist.CLIENT) {
                 JeiTypedItemStackOptHelper.clearCache();
                 JeiFuelRecipeCacheHelper.clearCache();
+                if (ModList.get().isLoaded("jei")) {
+                    JeiUidMemoBridge.clearCache();
+                }
             }
         });
 
@@ -104,6 +108,9 @@ public class AtmMemOpt {
         TagEntryOptHelper.clearCache();
         StyleOptHelper.clearCache();
         RecipeParallelDecodeHelper.resetDiag();
+        if (FMLEnvironment.dist == Dist.CLIENT && ModList.get().isLoaded("jei")) {
+            JeiUidMemoBridge.clearCache();
+        }
         // Strong Class keys in the render diag maps must not survive logout/server stop.
         BerCullingHelper.clearClassStats();
         EntityCullingHelper.clearClassStats();
@@ -164,6 +171,9 @@ public class AtmMemOpt {
                 ModelVertexOptHelper.clearCache();
                 JeiTypedItemStackOptHelper.clearCache();
                 JeiFuelRecipeCacheHelper.clearCache();
+                if (ModList.get().isLoaded("jei")) {
+                    JeiUidMemoBridge.clearCache();
+                }
                 FontNativeImageHelper.reset();
                 ModelBakeryAuditHelper.reset();
             });
@@ -190,8 +200,26 @@ public class AtmMemOpt {
             BakedQuadOptHelper.refreshConfig();
             ModelVertexOptHelper.refreshConfig();
             JeiTypedItemStackOptHelper.refreshConfig();
+            if (ModList.get().isLoaded("jei")) {
+                JeiUidMemoBridge.refreshConfig();
+            }
             FontNativeImageHelper.refreshConfig();
             ModelBakeryAuditHelper.refreshConfig();
+        }
+    }
+
+    /**
+     * Lazy bridge: this class is only initialized on the physical client with JEI present,
+     * so the JEI API types in {@link JeiUidMemoizationHelper} never load on a dedicated
+     * server or a client without JEI.
+     */
+    private static final class JeiUidMemoBridge {
+        private static void refreshConfig() {
+            JeiUidMemoizationHelper.refreshConfig();
+        }
+
+        private static void clearCache() {
+            JeiUidMemoizationHelper.clearCache();
         }
     }
 }

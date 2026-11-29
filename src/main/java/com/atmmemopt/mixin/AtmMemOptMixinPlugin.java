@@ -219,6 +219,14 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
             return recordAndReturn("M32", AtmMemOptConfig.getEarlyBoolean("enableParallelRecipeDecode", true));
         }
 
+        // Module 33 (Client, JEI): UID memoization during JEI registration.
+        // Must precede the generic jei.* branch below (which gates Module 28).
+        if (relative.equals("jei.JeiItemStackUidCacheMixin")
+                || relative.equals("jei.JeiRegistrationWindowMixin")) {
+            return recordAndReturn("M33", isModPresent("jei")
+                    && AtmMemOptConfig.getEarlyBoolean("enableJeiUidMemoization", true));
+        }
+
         // Module 28 (Client, JEI): NormalizedTypedItem / NormalizedTypedItemStack deduplication
         if (relative.startsWith("jei.")) {
             return recordAndReturn("M28", isModPresent("jei")
