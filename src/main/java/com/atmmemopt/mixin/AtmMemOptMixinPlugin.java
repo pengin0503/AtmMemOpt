@@ -297,10 +297,23 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
             return applied32 || applied35;
         }
 
+        // Modules 33/34 (Client, JEI): shared registration-window lifecycle mixins.
+        // Both JeiRegistrationWindowMixin and JeiStartObserverWindowMixin close M33's UID
+        // cache and M34's shared thread pool, so they must apply whenever JEI is present
+        // and EITHER M33 or M34 is enabled.
+        if (relative.equals("jei.JeiRegistrationWindowMixin")
+                || relative.equals("jei.JeiStartObserverWindowMixin")) {
+            boolean jeiPresent = isModPresent("jei");
+            boolean applied33 = recordAndReturn("M33", jeiPresent
+                    && AtmMemOptConfig.getEarlyBoolean("enableJeiUidMemoization", true));
+            boolean applied34 = recordAndReturn("M34", jeiPresent
+                    && AtmMemOptConfig.getEarlyBoolean("enableJeiParallelAddRecipes", true));
+            return applied33 || applied34;
+        }
+
         // Module 33 (Client, JEI): UID memoization during JEI registration.
         // Must precede the generic jei.* branch below (which gates Module 28).
-        if (relative.equals("jei.JeiItemStackUidCacheMixin")
-                || relative.equals("jei.JeiRegistrationWindowMixin")) {
+        if (relative.equals("jei.JeiItemStackUidCacheMixin")) {
             return recordAndReturn("M33", isModPresent("jei")
                     && AtmMemOptConfig.getEarlyBoolean("enableJeiUidMemoization", true));
         }

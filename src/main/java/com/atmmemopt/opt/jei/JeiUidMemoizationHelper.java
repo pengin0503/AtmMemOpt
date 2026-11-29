@@ -9,6 +9,7 @@ import java.lang.ref.WeakReference;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.function.Supplier;
 
@@ -17,9 +18,14 @@ import java.util.function.Supplier;
  * JEI registration window (JeiStarter.start() .. start() return, plus stop()).
  *
  * The computation itself is supplied by the mixin as the exact original JEI call, so a
- * cache hit returns precisely the value JEI would have computed. The cache is cleared on
- * every new registration and on JEI shutdown, so no entry survives a reload. Values are
- * weakly referenced (with a ReferenceQueue) and the entry count is capped.
+ * cache hit returns precisely the value JEI would have computed. Stacks without any
+ * registered JEI subtype interpreter bypass memoization completely (stock JEI 19.70
+ * already returns {@code stack.getItem()} in O(1) with zero allocations) and only report
+ * their UID via {@link #recordDirect(UidContext, Object)} for ON/OFF diagnostics.
+ *
+ * The cache is cleared on every new registration and on JEI shutdown, so no entry
+ * survives a reload. Values are weakly referenced (with a ReferenceQueue) and the entry
+ * count is capped.
  *
  * Diagnostics also record the number of DISTINCT UIDs per UidContext. That count is
  * cache-independent: run with enableJeiUidMemoization=true and false and compare the
@@ -35,7 +41,9 @@ public final class JeiUidMemoizationHelper {
 
     private static final ConcurrentMap<JeiUidCacheKey, ValueRef> CACHE = new ConcurrentHashMap<>();
     private static final ReferenceQueue<Object> STALE = new ReferenceQueue<>();
-    private static final ConcurrentMap<UidContext, Set<Object>> DISTINCT_UIDS = new ConcurrentHashMap<>();
+    private static final DistinctTracker DISTINCT_INGREDIENT = new DistinctTracker();
+    private static final DistinctTracker DISTINCT_RECIPE = new DistinctTracker();
+    private static final ConcurrentMap<UidContext, DistinctTracker> DISTINCT_OTHER = new ConcurrentHashMap<>();
 
     private static final LongAdder HITS = new LongAdder();
     private static final LongAdder MISSES = new LongAdder();
@@ -99,6 +107,17 @@ public final class JeiUidMemoizationHelper {
     }
 
     /**
+     * Records a UID computed directly by JEI on the subtype-less bypass path (no cache key
+     * allocation, no cache lookup, no {@code CACHE.size()} check), keeping {@code distinctUid}
+     * diagnostics identical to the full memoization path.
+     */
+    public static void recordDirect(UidContext context, Object uid) {
+        if (active && context != null && uid != null) {
+            trackUid(context, uid);
+        }
+    }
+
+    /**
      * Returns the UID for this stack, using the cache when a registration window is
      * active. {@code computer} is the exact original JEI computation and is always called
      * when there is no usable cache entry (or when the stack is empty / invalid).
@@ -136,17 +155,19 @@ public final class JeiUidMemoizationHelper {
         return computed;
     }
 
+    private static DistinctTracker trackerFor(UidContext context) {
+        if (context == UidContext.Ingredient) {
+            return DISTINCT_INGREDIENT;
+        }
+        if (context == UidContext.Recipe) {
+            return DISTINCT_RECIPE;
+        }
+        return DISTINCT_OTHER.computeIfAbsent(context, ignored -> new DistinctTracker());
+    }
+
     private static void trackUid(UidContext context, Object uid) {
         UID_COMPUTATIONS.increment();
-        Set<Object> set = DISTINCT_UIDS.computeIfAbsent(context, ignored -> ConcurrentHashMap.newKeySet());
-        if (set.size() >= MAX_DISTINCT_UIDS) {
-            if (set.add(uid)) {
-                truncated = true;
-                set.remove(uid);
-            }
-            return;
-        }
-        set.add(uid);
+        trackerFor(context).record(uid);
     }
 
     private static void drainStale() {
@@ -162,7 +183,9 @@ public final class JeiUidMemoizationHelper {
     public static synchronized int clearCache() {
         int size = CACHE.size();
         CACHE.clear();
-        DISTINCT_UIDS.clear();
+        DISTINCT_INGREDIENT.clear();
+        DISTINCT_RECIPE.clear();
+        DISTINCT_OTHER.clear();
         while (STALE.poll() != null) {
             // drop queued refs too
         }
@@ -186,8 +209,14 @@ public final class JeiUidMemoizationHelper {
     }
 
     private static int distinctCount(UidContext context) {
-        Set<Object> set = DISTINCT_UIDS.get(context);
-        return set == null ? 0 : set.size();
+        if (context == UidContext.Ingredient) {
+            return DISTINCT_INGREDIENT.size();
+        }
+        if (context == UidContext.Recipe) {
+            return DISTINCT_RECIPE.size();
+        }
+        DistinctTracker tracker = DISTINCT_OTHER.get(context);
+        return tracker == null ? 0 : tracker.size();
     }
 
     public static boolean isActive() {
@@ -260,6 +289,37 @@ public final class JeiUidMemoizationHelper {
                 CAP_REJECTIONS.sum(), EVICTIONS.sum(), UID_COMPUTATIONS.sum(),
                 getDistinctIngredientUids(), getDistinctRecipeUids(), truncated
         );
+    }
+
+    private static final class DistinctTracker {
+        final Set<Object> set = ConcurrentHashMap.newKeySet();
+        final AtomicInteger count = new AtomicInteger();
+
+        void record(Object uid) {
+            // Lock-free read fast-path: avoids ConcurrentHashMap.putVal's synchronized(binHead)
+            // on the ~99% of calls where the UID is already present, and eliminates per-call
+            // ConcurrentHashMap#size() counter-cell summation.
+            if (set.contains(uid)) {
+                return;
+            }
+            if (set.add(uid)) {
+                if (count.incrementAndGet() > MAX_DISTINCT_UIDS) {
+                    truncated = true;
+                    if (set.remove(uid)) {
+                        count.decrementAndGet();
+                    }
+                }
+            }
+        }
+
+        int size() {
+            return count.get();
+        }
+
+        void clear() {
+            set.clear();
+            count.set(0);
+        }
     }
 
     private static final class ValueRef extends WeakReference<Object> {
