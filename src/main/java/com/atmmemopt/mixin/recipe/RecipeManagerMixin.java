@@ -1,5 +1,6 @@
 package com.atmmemopt.mixin.recipe;
 
+import com.atmmemopt.AtmMemOpt;
 import com.atmmemopt.opt.startup.RecipeMemoizationHelper;
 import com.atmmemopt.opt.startup.RecipeMemoizationPolicy;
 import com.atmmemopt.opt.startup.RecipeParallelDecodeHelper;
@@ -9,6 +10,7 @@ import com.google.common.collect.Multimap;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParseException;
 import net.minecraft.core.HolderLookup;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.resources.RegistryOps;
 import net.minecraft.server.packs.resources.ResourceManager;
@@ -39,7 +41,11 @@ import java.util.concurrent.Callable;
  *
  * M32 parallelizes ONLY the per-resource DFU decode; M35 memoizes those decode results in-JVM.
  * Lookup happens on the calling thread before decode, so both the parallel path and the
- * sequential fallback path are covered. Results are always consumed in original entry order,
+ * sequential fallback path are covered. Before parallel dispatch, the shared ConditionContext's
+ * tag cache is warmed on the calling thread: its unsynchronized lazy init races with worker-side
+ * condition evaluation, so completing it up front (and publishing it via executor submission)
+ * lets every worker see the full tag map. If warm-up fails, the whole apply decodes sequentially.
+ * Results are always consumed in original entry order,
  * with vanilla builder/order/error semantics; when both modules are disabled the injector
  * returns immediately and the exact vanilla method runs.
  *
@@ -138,8 +144,23 @@ public abstract class RecipeManagerMixin {
             index++;
         }
 
+        boolean useParallel = parallelEnabled && !inputs.isEmpty();
+        if (useParallel) {
+            try {
+                // One call fully initializes the shared tag map; executor submission below
+                // publishes the completed map to every worker before conditions are evaluated.
+                ((ContextAwareReloadListenerInvoker) (Object) this).atmmemopt$getConditionContext()
+                        .getAllTags(Registries.ITEM);
+            } catch (RuntimeException warmupError) {
+                AtmMemOpt.LOGGER.warn(
+                        "[AtmMemOpt] M32: ConditionContext tag warm-up failed; decoding this apply sequentially.",
+                        warmupError);
+                useParallel = false;
+            }
+        }
+
         List<RecipeParallelDecodeHelper.Attempt<Optional<WithConditions<Recipe<?>>>>> attempts =
-                RecipeParallelDecodeHelper.decodeAll(inputs, parallelEnabled && !inputs.isEmpty());
+                RecipeParallelDecodeHelper.decodeAll(inputs, useParallel);
 
         List<String> loadedIds = new ArrayList<>(ids.size());
         boolean parallelUsed = false;
