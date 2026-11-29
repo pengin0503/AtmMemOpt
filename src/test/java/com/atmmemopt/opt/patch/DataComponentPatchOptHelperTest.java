@@ -16,8 +16,10 @@ import org.junit.jupiter.api.Test;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -30,6 +32,37 @@ class DataComponentPatchOptHelperTest {
         Field flag = net.minecraft.server.Bootstrap.class.getDeclaredField("isBootstrapped");
         flag.setAccessible(true);
         flag.set(null, true);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void staleRefDrainKeepsLiveReplacementForSameKey() throws Exception {
+        DataComponentPatchOptHelper.clearCache();
+        Field cacheField = DataComponentPatchOptHelper.class.getDeclaredField("CACHE");
+        cacheField.setAccessible(true);
+        ConcurrentHashMap<Object, Object> cache = (ConcurrentHashMap<Object, Object>) cacheField.get(null);
+        Constructor<?> ctor = Class.forName("com.atmmemopt.opt.patch.DataComponentPatchOptHelper$KeyedPatchRef")
+                .getDeclaredConstructor(Object.class, DataComponentPatch.class, java.lang.ref.ReferenceQueue.class, int.class);
+        ctor.setAccessible(true);
+        Method drain = DataComponentPatchOptHelper.class.getDeclaredMethod("drainQueue");
+        drain.setAccessible(true);
+
+        Field queueField = DataComponentPatchOptHelper.class.getDeclaredField("QUEUE");
+        queueField.setAccessible(true);
+        java.lang.ref.ReferenceQueue<DataComponentPatch> queue = (java.lang.ref.ReferenceQueue<DataComponentPatch>)
+                queueField.get(null);
+        Object key = new Object();
+        DataComponentPatch referent = DataComponentPatch.EMPTY;
+        Object stale = ctor.newInstance(key, referent, queue, 64);
+        Object replacement = ctor.newInstance(key, referent, queue, 64);
+        cache.put(key, stale);
+        cache.put(key, replacement);
+        ((java.lang.ref.Reference<?>) stale).enqueue();
+
+        drain.invoke(null);
+        assertSame(replacement, cache.get(key), "drain must not remove a live replacement ref");
+        assertEquals(1, cache.size());
+        DataComponentPatchOptHelper.clearCache();
     }
 
     @Test

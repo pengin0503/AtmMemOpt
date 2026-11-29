@@ -119,9 +119,9 @@ public final class ModelVertexOptHelper {
         Reference<? extends Vector3f> ref;
         while ((ref = QUEUE.poll()) != null) {
             WeakVec3fRef keyed = (WeakVec3fRef) ref;
-            // Remove by value identity: bit-pattern equals() would also match a live
-            // replacement ref inserted by compute() after this ref went stale.
-            CACHE.entrySet().removeIf(entry -> entry.getValue() == keyed);
+            // Remove by value identity with an O(1) bin lookup: bit-pattern equals() would
+            // also match a live replacement ref inserted by compute() after this ref went stale.
+            CACHE.computeIfPresent(keyed, (k, v) -> v == keyed ? null : v);
         }
     }
 

@@ -203,9 +203,10 @@ public final class JeiTypedItemStackOptHelper {
             if (ref instanceof KeyedPlainRef plainRef) {
                 PLAIN_CACHE.remove(plainRef.key, plainRef);
             } else if (ref instanceof KeyedPatchedRef patchedRef) {
-                // Remove by value identity: equals() can match a live replacement ref that
-                // compute() inserted for the same holder+patch after this ref went stale.
-                PATCHED_CACHE.entrySet().removeIf(entry -> entry.getValue() == patchedRef);
+                // Remove by value identity with an O(1) bin lookup: equals() can match a live
+                // replacement ref that compute() inserted for the same holder+patch after
+                // this ref went stale.
+                PATCHED_CACHE.computeIfPresent(patchedRef, (k, v) -> v == patchedRef ? null : v);
             }
         }
     }

@@ -415,10 +415,18 @@ public final class DataComponentPatchOptHelper {
         Reference<? extends DataComponentPatch> ref;
         while ((ref = QUEUE.poll()) != null) {
             KeyedPatchRef keyed = (KeyedPatchRef) ref;
-            // Remove by value identity: identity-mode key equality goes false once the
-            // referent is collected (WeakReference#get() == null), and bit/type-based keys
-            // could otherwise match a live replacement inserted by compute().
-            if (CACHE.entrySet().removeIf(entry -> entry.getValue() == keyed)) {
+            // Remove by value identity with an O(1) bin lookup: identity-mode key equality
+            // goes false once the referent is collected (WeakReference#get() == null), and
+            // bit/type-based keys could otherwise match a live replacement inserted by compute().
+            final boolean[] removed = new boolean[1];
+            CACHE.computeIfPresent(keyed.key, (k, v) -> {
+                if (v == keyed) {
+                    removed[0] = true;
+                    return null;
+                }
+                return v;
+            });
+            if (removed[0]) {
                 PAYLOAD_BYTES.add(-keyed.estimatedBytes);
             }
         }
