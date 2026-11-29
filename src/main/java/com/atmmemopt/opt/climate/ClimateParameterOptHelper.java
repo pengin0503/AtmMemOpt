@@ -136,13 +136,16 @@ public final class ClimateParameterOptHelper {
         }
         drainArrayQueue();
 
+        // M-01: never write into the caller's array. The interned copy is the cache
+        // key/value and the returned canonical array; the input stays untouched.
+        Climate.Parameter[] interned = new Climate.Parameter[space.length];
         for (int i = 0; i < space.length; i++) {
-            space[i] = intern(space[i]);
+            interned[i] = intern(space[i]);
         }
 
-        int hash = Arrays.hashCode(space);
+        int hash = Arrays.hashCode(interned);
         LookupParamArrayKey lookup = ARRAY_LOOKUP.get();
-        lookup.set(space, hash);
+        lookup.set(interned, hash);
         WeakParamArrayRef fastRef;
         try {
             fastRef = ARRAY_CACHE.get(lookup);
@@ -152,7 +155,7 @@ public final class ClimateParameterOptHelper {
         if (fastRef != null) {
             Climate.Parameter[] cached = fastRef.get();
             if (cached != null) {
-                if (cached != space) {
+                if (cached != interned) {
                     ARRAY_HITS.increment();
                 }
                 return cached;
@@ -160,16 +163,16 @@ public final class ClimateParameterOptHelper {
         }
 
         if (ARRAY_CACHE.size() >= maxArrayEntries) {
-            return space;
+            return interned;
         }
 
-        WeakParamArrayRef newRef = new WeakParamArrayRef(space, hash, ARRAY_QUEUE);
+        WeakParamArrayRef newRef = new WeakParamArrayRef(interned, hash, ARRAY_QUEUE);
         final Climate.Parameter[][] resultHolder = new Climate.Parameter[1][];
         ARRAY_CACHE.compute(newRef, (k, existingRef) -> {
             if (existingRef != null) {
                 Climate.Parameter[] cached = existingRef.get();
                 if (cached != null) {
-                    if (cached != space) {
+                    if (cached != interned) {
                         ARRAY_HITS.increment();
                     }
                     resultHolder[0] = cached;
@@ -177,10 +180,10 @@ public final class ClimateParameterOptHelper {
                 }
             }
             if (ARRAY_CACHE.size() >= maxArrayEntries) {
-                resultHolder[0] = space;
+                resultHolder[0] = interned;
                 return null;
             }
-            resultHolder[0] = space;
+            resultHolder[0] = interned;
             return newRef;
         });
         return resultHolder[0];

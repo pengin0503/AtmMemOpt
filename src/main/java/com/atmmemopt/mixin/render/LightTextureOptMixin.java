@@ -69,7 +69,7 @@ public abstract class LightTextureOptMixin {
         boolean forceBright = level.effects().forceBrightLightmap();
 
         if (LightTextureOptHelper.shouldSkipUpdate(
-                System.identityHashCode(level),
+                level,
                 skyDarken,
                 skyFlashTime,
                 darknessScale,

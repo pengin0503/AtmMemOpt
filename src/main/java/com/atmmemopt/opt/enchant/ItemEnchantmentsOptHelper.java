@@ -175,6 +175,8 @@ public final class ItemEnchantmentsOptHelper {
     public static int clearCache() {
         int removed = CACHE.size();
         CACHE.clear();
+        // m-03: the shared empty/no-tooltip instance must not outlive the cache either.
+        emptyNoTooltip = null;
         while (QUEUE.poll() != null) {
             // drain
         }

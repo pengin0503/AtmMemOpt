@@ -10,6 +10,8 @@ import mezz.jei.library.recipes.collect.RecipeMap;
 import mezz.jei.library.recipes.collect.RecipeTypeData;
 import mezz.jei.library.recipes.collect.RecipeTypeDataMap;
 import net.minecraft.resources.ResourceLocation;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
@@ -31,6 +33,8 @@ import java.util.Set;
 @SuppressWarnings({"rawtypes", "unchecked"})
 @Mixin(targets = "mezz.jei.library.recipes.RecipeManagerInternal", remap = false)
 public class JeiAddRecipesParallelMixin {
+    private static final Logger LOGGER = LogManager.getLogger("AtmMemOpt-M34");
+
     @Shadow(remap = false)
     private RecipeTypeDataMap recipeTypeDataMap;
 
@@ -103,7 +107,16 @@ public class JeiAddRecipesParallelMixin {
                     }
                     addedToMaps = true;
                 } catch (RuntimeException | LinkageError broken) {
-                    // Stock JEI logs and skips this recipe when a recipe map rejects it.
+                    // M-05: the recipe is skipped exactly as before, but no longer silently.
+                    JeiParallelAddRecipesHelper.recordDroppedMerge();
+                    // PR #26 log-filter guard: formatting must never escape into the merge loop
+                    // and change JEI's resulting state.
+                    try {
+                        LOGGER.warn("[AtmMemOpt] M34: dropped recipe of type '{}' identity '{}' during merge ({}); skipping.",
+                                typeUid.toString(), recipeIdentity(recipe), broken.getClass().getName());
+                    } catch (Throwable ignored) {
+                        // Diagnostics are best effort; the skip itself is already recorded.
+                    }
                 }
                 if (addedToMaps) {
                     recipeTypeData.addFocusLinks(recipe, supplier.getFocusLinks());
@@ -133,5 +146,13 @@ public class JeiAddRecipesParallelMixin {
         }
         JeiParallelAddRecipesHelper.recordResult(typeUid.toString(), categoryCount, total, counts, added.size(), redone);
         JeiParallelAddRecipesHelper.recordBatchStats(batch);
+    }
+
+    /** Stable identity string that never calls the recipe's potentially hostile toString(). */
+    private static String recipeIdentity(Object recipe) {
+        if (recipe == null) {
+            return "null";
+        }
+        return recipe.getClass().getName() + "@" + Integer.toHexString(System.identityHashCode(recipe));
     }
 }

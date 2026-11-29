@@ -161,6 +161,10 @@ public class AtmMemOpt {
         StyleOptHelper.clearCache();
         LiteralContentsOptHelper.clearCache();
         NbtInternOptHelper.clearCache();
+        // C-06: M35's decoded-recipe map is bounded but strongly held; drop it under pressure.
+        // clearCache() only resets CACHE + cachedGlobalKey, so memoization semantics and the
+        // globalKey invalidation logic stay untouched (same API used by the world-scope purge).
+        RecipeMemoizationHelper.clearCache();
         if (ModList.get().isLoaded("irons_spellbooks")) {
             IronsCacheBridge.clearWeakCache();
         }

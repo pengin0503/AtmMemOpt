@@ -24,7 +24,9 @@ public final class LightTextureOptHelper {
     private static final LongAdder UPDATES_EXECUTED = new LongAdder();
 
     // Render-thread-only state (LightTexture.updateLightTexture only runs on Render thread).
-    private static int lastLevelIdentity = 0;
+    // The level reference itself is kept so a different ClientLevel can never hit this entry,
+    // even when System.identityHashCode collides with the previous level's value.
+    private static Object lastLevel = null;
     private static int lastStateHash = 0;
     private static boolean hasPrevious = false;
     private static int consecutiveSkips = 0;
@@ -50,7 +52,7 @@ public final class LightTextureOptHelper {
     public static void reset() {
         hasPrevious = false;
         consecutiveSkips = 0;
-        lastLevelIdentity = 0;
+        lastLevel = null;
         lastStateHash = 0;
     }
 
@@ -59,7 +61,7 @@ public final class LightTextureOptHelper {
      * safely skipped without visual change.
      */
     public static boolean shouldSkipUpdate(
-            int levelIdentity,
+            Object level,
             float skyDarken,
             int skyFlashTime,
             float darknessScale,
@@ -70,7 +72,7 @@ public final class LightTextureOptHelper {
             float blockFlicker,
             boolean forceBright
     ) {
-        if (!enabled) {
+        if (!enabled || level == null) {
             UPDATES_EXECUTED.increment();
             return false;
         }
@@ -91,7 +93,9 @@ public final class LightTextureOptHelper {
         int qDarkenWorld = Math.round(darkenWorldAmount * 128.0F);
         int qFlicker = Math.round(blockFlicker * 32.0F);
 
-        int hash = levelIdentity;
+        // The level is matched by reference below; it must not be folded into this state hash
+        // because an identityHashCode collision would then be the only remaining guard.
+        int hash = 1;
         hash = 31 * hash + qSky;
         hash = 31 * hash + qDark;
         hash = 31 * hash + qNv;
@@ -102,7 +106,7 @@ public final class LightTextureOptHelper {
         hash = 31 * hash + (forceBright ? 1 : 0);
 
         if (hasPrevious
-                && levelIdentity == lastLevelIdentity
+                && level == lastLevel
                 && hash == lastStateHash
                 && consecutiveSkips < MAX_CONSECUTIVE_SKIPS) {
             consecutiveSkips++;
@@ -110,7 +114,7 @@ public final class LightTextureOptHelper {
             return true;
         }
 
-        lastLevelIdentity = levelIdentity;
+        lastLevel = level;
         lastStateHash = hash;
         hasPrevious = true;
         consecutiveSkips = 0;
