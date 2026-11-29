@@ -36,7 +36,8 @@ public final class JeiUidMemoizationHelper {
     public static final int PATH_STACK = 0;
     public static final int PATH_TYPED = 1;
 
-    private static final int DEFAULT_MAX_ENTRIES = 65536;
+    /** Early-read fallback, kept in sync with the jeiUidCacheMaxEntries spec default. */
+    private static final int DEFAULT_MAX_ENTRIES = 262144;
     /**
      * Staged C-05: the distinct-UID set holds strong UID references during JEI registration.
      * ATM10 observations are ~95k distinct UIDs, so 262,144 leaves ample headroom while

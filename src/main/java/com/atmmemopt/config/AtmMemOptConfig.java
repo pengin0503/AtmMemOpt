@@ -276,8 +276,8 @@ public final class AtmMemOptConfig {
                 .define("enableJeiStuffSkipLootScan", true);
 
         ENABLE_RELOAD_PROFILER = builder
-                .comment("Module 8c: Log Top 10 slowest resource/datapack reload listeners to identify startup & world-load bottlenecks. Requires restart (mixin toggle read at startup).")
-                .define("enableReloadProfiler", true);
+                .comment("Module 8c (default OFF): Diagnostic only - logs the Top 10 slowest resource/datapack reload listeners for startup/world-load profiling, not an optimization; it wraps every reload listener. Off by default like the other diagnostics (M5/M24/M25/M26/M31). Requires restart (mixin toggle read at startup).")
+                .define("enableReloadProfiler", false);
 
         ENABLE_BER_DISTANCE_CULLING = builder
                 .comment("Module 9a: Cull BlockEntityRenderer rendering beyond berCullingDistance blocks from camera. Requires restart (mixin toggle read at startup).")
@@ -389,8 +389,8 @@ public final class AtmMemOptConfig {
                 .defineInRange("dataComponentPatchMaxKeyPayloadBytes", 4096, 0, 1048576);
 
         ENABLE_PALETTED_CONTAINER_OPT = builder
-                .comment("Module 11: Replace per-PalettedContainer ThreadingDetector (Semaphore + ReentrantLock) with a shared no-op detector to save ~25-30MB and lock overhead. Note: disables vanilla crash-on-concurrent-chunk-access detection; disable this if debugging chunk corruption with async chunk mods.")
-                .define("enablePalettedContainerOpt", true);
+                .comment("Module 11 (default OFF): Replaces vanilla's per-PalettedContainer ThreadingDetector (Semaphore + ReentrantLock) concurrency detector with a shared no-op detector to save ~25-30MB and lock overhead. OFF because it is a safety trade-off whose benefit was never measured in ATM10 sessions (audit verdict REMOVE-or-DEFAULT-OFF); vanilla behaviour is the safer default. Requires restart (mixin toggle read at startup).")
+                .define("enablePalettedContainerOpt", false);
 
         ENABLE_RESOURCE_LOCATION_OPT = builder
                 .comment("Module 12: Intern ResourceLocation namespaces and deduplicate identical ResourceLocation instances within a bounded weak cache.")
@@ -549,15 +549,15 @@ public final class AtmMemOptConfig {
                 .define("enableJeiUidMemoization", true);
 
         JEI_UID_CACHE_MAX_ENTRIES = builder
-                .comment("Module 33: Maximum entries in the JEI UID weak cache. 0 disables caching while keeping diagnostics. Applied on config reload.")
-                .defineInRange("jeiUidCacheMaxEntries", 65536, 0, 524288);
+                .comment("Module 33: Maximum entries in the JEI UID weak cache (default 262144, range 0..524288). ATM10 measured ~95k distinct UIDs (Ingredient 91,645 / Recipe 95,611 in the 2026-11-29 session), above the old 65536 cap; 262144 gives headroom and matches the distinct-tracker cap set in Wave 7b. 0 disables caching while keeping diagnostics. Applied on config reload.")
+                .defineInRange("jeiUidCacheMaxEntries", 262144, 0, 524288);
 
         ENABLE_JEI_PARALLEL_ADD_RECIPES = builder
                 .comment("Module 34 (Client, JEI): Parallelize only the per-recipe pre-computation inside RecipeManagerInternal.addRecipes; the merge into shared maps stays sequential in original order. Only namespaces on the allowlist use the parallel path, and categories that fail in a worker are blocked for the rest of the JVM run. Requires restart (mixin toggle read at startup).")
                 .define("enableJeiParallelAddRecipes", true);
 
         JEI_PARALLEL_CATEGORY_ALLOWLIST = builder
-                .comment("Module 34: Comma-separated recipe-type namespaces (e.g. minecraft,create) eligible for parallel pre-computation; everything else uses the exact JEI sequential path. Categories that fail in a worker automatically fall back sequentially and are blocked for the rest of the JVM run. Applied on config reload.")
+                .comment("Module 34: Comma-separated recipe-type namespaces eligible for parallel pre-computation; default is the 13-namespace ATM10 set below. This exact set was audited category-by-category (137 categories) for PR #32; the 25 unsafe categories found are builtin-blocked in code. Categories outside the list stay on the exact JEI sequential path, and any category that fails in a worker also falls back sequentially and is blocked for the rest of the JVM run. Applied on config reload.")
                 .define("jeiParallelCategoryAllowlist",
                         "minecraft,farmersdelight,create,botanypots,xycraft_machines,irons_spellbooks,silentgear,generatorgalore,industrialforegoing,mekanism,ae2,enderio,immersiveengineering");
 
