@@ -13,9 +13,12 @@ import mezz.jei.gui.search.ElementSearchIndex;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.EnumMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -224,6 +227,37 @@ public final class JeiFilterOptHelper {
         AtmMemOpt.LOGGER.info("{}", sb.toString().trim());
 
         return lazyTooltips ? snapshot : null;
+    }
+
+    /**
+     * Merges the deferred construction-time snapshot with the {@code add()} calls observed
+     * while the deferred TOOLTIPS build was still outstanding (M-04 / LIMITATION A3).
+     *
+     * <p>Dedupe is by identity, not {@code equals()}: JEI's {@code IListElementInfo} objects
+     * may compare equal while still being distinct instances, and both must be indexed
+     * exactly as JEI would index them in its own storage. Public only because the mixin
+     * lives in another package; it is unit-tested directly without a JEI runtime.
+     */
+    public static <T> List<T> mergeDeferredSnapshot(List<T> snapshot, Collection<T> pendingAdds) {
+        Set<T> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        List<T> merged = new ArrayList<>(
+                (snapshot == null ? 0 : snapshot.size()) + (pendingAdds == null ? 0 : pendingAdds.size())
+        );
+        if (snapshot != null) {
+            for (T info : snapshot) {
+                if (info != null && seen.add(info)) {
+                    merged.add(info);
+                }
+            }
+        }
+        if (pendingAdds != null) {
+            for (T info : pendingAdds) {
+                if (info != null && seen.add(info)) {
+                    merged.add(info);
+                }
+            }
+        }
+        return merged;
     }
 
     public static void recordLazyTooltipBuild(long elapsedMs, int itemCount) {

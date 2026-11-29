@@ -22,6 +22,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -69,6 +70,15 @@ public abstract class JeiElementSearchMixin {
     /* Volatile + guarded by synchronized(this) so concurrent first searches cannot double-build. */
     @Unique
     private volatile List<IListElementInfo<?>> atmmemopt$deferredTooltipElements;
+
+    /**
+     * M-04: {@code add()} calls that arrived after the construction-time snapshot was taken.
+     * Kept separate from the snapshot so the placeholder-to-built storage swap cannot drop
+     * them; merged into the built storage by {@link JeiFilterOptHelper#mergeDeferredSnapshot}.
+     * Guarded by synchronized(this), like the snapshot itself.
+     */
+    @Unique
+    private List<IListElementInfo<?>> atmmemopt$deferredPendingAdds;
 
     @Unique
     private volatile PrefixInfo<IListElementInfo<?>, IListElement<?>> atmmemopt$tooltipPrefix;
@@ -122,10 +132,12 @@ public abstract class JeiElementSearchMixin {
                 if (this.atmmemopt$deferredTooltipElements != null) {
                     this.atmmemopt$tooltipPrefix = invoker.atmmemopt$getPrefixInfo(ElementSearchIndex.TOOLTIPS);
                     this.atmmemopt$deferredSnapshotNanos = System.nanoTime();
+                    this.atmmemopt$deferredPendingAdds = new ArrayList<>();
                     JeiFilterOptHelper.recordDeferredSnapshot(this.atmmemopt$deferredTooltipElements.size());
                 }
             } catch (Throwable t) {
                 this.atmmemopt$deferredTooltipElements = null;
+                this.atmmemopt$deferredPendingAdds = null;
                 JeiFilterOptHelper.recordDeferredConsumed();
                 this.atmmemopt$vanillaRebuild = true;
                 AtmMemOpt.LOGGER.error("[AtmMemOpt] Parallel JEI index building failed; using vanilla rebuilding.", t);
@@ -156,6 +168,8 @@ public abstract class JeiElementSearchMixin {
                 return;
             }
             this.atmmemopt$deferredTooltipElements = null;
+            // TTL path is unchanged: the live JEI view already contains these entries.
+            this.atmmemopt$deferredPendingAdds = null;
             this.atmmemopt$deferredSnapshotNanos = 0L;
             this.atmmemopt$ttlDiscarded = true;
             this.atmmemopt$liveElementInfos = live;
@@ -186,7 +200,9 @@ public abstract class JeiElementSearchMixin {
             List<IListElementInfo<?>> snapshot = this.atmmemopt$deferredTooltipElements;
             Collection<IListElementInfo<?>> source;
             if (snapshot != null) {
-                source = snapshot;
+                // M-04: include every add() seen since the snapshot was taken. Identity
+                // dedupe prevents a duplicate entry when JEI also handed us the same info.
+                source = JeiFilterOptHelper.mergeDeferredSnapshot(snapshot, this.atmmemopt$deferredPendingAdds);
             } else if (this.atmmemopt$ttlDiscarded && this.atmmemopt$liveElementInfos != null) {
                 // TTL path: rebuild from JEI's live view, i.e. vanilla-equivalent behaviour.
                 source = this.atmmemopt$liveElementInfos;
@@ -204,6 +220,7 @@ public abstract class JeiElementSearchMixin {
                 JeiFilterOptHelper.recordDeferredConsumed();
                 if (snapshot != null) {
                     this.atmmemopt$deferredTooltipElements = null;
+                    this.atmmemopt$deferredPendingAdds = null;
                     this.atmmemopt$deferredSnapshotNanos = 0L;
                 } else {
                     this.atmmemopt$ttlDiscarded = false;
@@ -216,14 +233,12 @@ public abstract class JeiElementSearchMixin {
             }
         }
         /*
-         * LIMITATION (A3): the non-TTL deferred build uses the construction-time snapshot. Entries
-         * added later via ElementSearch.add() are written into the empty placeholder
-         * storage and are lost when it is replaced here. JEI 1.21.1's PrefixedSearchable
-         * only exposes getSearchStorage()/getStrings(); ISearchStorage has no "copy all
-         * string->element entries" API, and IListElement cannot be converted back into
-         * the IListElementInfo that getStrings() requires, so there is no clean storage
-         * merge. Rebuilding from a live info collection would need extra invasive
-         * injectors; deliberately not attempted here.
+         * Former LIMITATION (A3): the deferred build used only the construction-time
+         * snapshot, so add() calls made after the snapshot was taken were dropped when
+         * the placeholder storage was replaced. Instead of merging opaque JEI search
+         * storages (JEI's ISearchStorage has no copy-all API), those calls are tracked in
+         * atmmemopt$deferredPendingAdds and rebuilt together with the snapshot above.
+         * The TTL path still rebuilds from JEI's live view and is unaffected.
          */
     }
 
@@ -238,9 +253,12 @@ public abstract class JeiElementSearchMixin {
         atmmemopt$expireDeferredSnapshotIfTimedOut();
         synchronized (this) {
             List<IListElementInfo<?>> deferred = this.atmmemopt$deferredTooltipElements;
-            if (deferred != null && info != null) {
-                deferred.add(info);
-                JeiFilterOptHelper.recordDeferredSnapshotAdd(deferred.size());
+            List<IListElementInfo<?>> pending = this.atmmemopt$deferredPendingAdds;
+            if (deferred != null && pending != null && info != null) {
+                // Do not mutate the snapshot: the deferred build reads it while holding
+                // this lock, and the placeholder storage would not see later edits anyway.
+                pending.add(info);
+                JeiFilterOptHelper.recordDeferredSnapshotAdd(deferred.size() + pending.size());
             }
         }
     }
@@ -268,6 +286,7 @@ public abstract class JeiElementSearchMixin {
         if (index == ElementSearchIndex.TOOLTIPS) {
             synchronized (this) {
                 this.atmmemopt$deferredTooltipElements = null;
+                this.atmmemopt$deferredPendingAdds = null;
                 this.atmmemopt$deferredSnapshotNanos = 0L;
                 this.atmmemopt$ttlDiscarded = false;
                 this.atmmemopt$liveElementInfos = null;

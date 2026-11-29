@@ -22,6 +22,7 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
     private static final Logger LOGGER = LoggerFactory.getLogger("AtmMemOptMixinPlugin");
     private static final String MIXIN_PACKAGE_PREFIX = "com.atmmemopt.mixin.";
     private static final Set<String> APPLIED_MODULES = ConcurrentHashMap.newKeySet();
+    private static final Set<String> DEGRADED_MODULES = ConcurrentHashMap.newKeySet();
     private static final EnumMap<OptCategory, Set<String>> APPLIED_BY_CATEGORY = new EnumMap<>(OptCategory.class);
 
     static {
@@ -32,6 +33,33 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
 
     public static boolean isModuleApplied(String moduleId) {
         return APPLIED_MODULES.contains(moduleId);
+    }
+
+    /** M-06: true when a require=0 injector's target could not be resolved at apply time. */
+    public static boolean isModuleDegraded(String moduleId) {
+        return DEGRADED_MODULES.contains(moduleId);
+    }
+
+    /** Marks enabled modules degraded and logs one clear WARN per module. */
+    private static void markDegraded(String moduleId, String reason) {
+        if (isModuleApplied(moduleId) && DEGRADED_MODULES.add(moduleId)) {
+            LOGGER.warn("[AtmMemOpt] Module {} DEGRADED: {}; /atmmemopt status will show DEGRADED.",
+                    moduleId, reason);
+        }
+    }
+
+    /**
+     * Same standard as the pre-existing SpellContainer lambda check: verify that the
+     * target method(s) the require=0 injectors rely on actually exist in the transformed
+     * class. We do not change require values (a version drift must not crash startup).
+     */
+    private static boolean hasMethod(ClassNode targetClass, String name, String descriptor) {
+        for (var method : targetClass.methods) {
+            if (name.equals(method.name) && (descriptor == null || descriptor.equals(method.desc))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public static int getAppliedCount(OptCategory category) {
@@ -375,6 +403,34 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
                 LOGGER.warn("[AtmMemOpt] Iron's SpellContainer codec lambda names changed "
                         + "(codec={}, stream={}); container interning is degraded (skipped) for those decode paths.",
                         codecLambda, streamLambda);
+            }
+        }
+
+        // M-06 (scoped): the highest-risk require=0 injectors. Verification is based on
+        // whether the target method/injection point resolved, not on config values.
+        if ("com.atmmemopt.mixin.recipe.RecipeManagerMixin".equals(mixinClassName)) {
+            boolean applyResolved = hasMethod(targetClass, "apply",
+                    "(Ljava/util/Map;Lnet/minecraft/server/packs/resources/ResourceManager;"
+                            + "Lnet/minecraft/util/profiling/ProfilerFiller;)V");
+            if (!applyResolved) {
+                markDegraded("M32", "RecipeManager.apply(Map,ResourceManager,ProfilerFiller) not found");
+                markDegraded("M35", "RecipeManager.apply(Map,ResourceManager,ProfilerFiller) not found");
+            }
+        } else if ("com.atmmemopt.mixin.jei.JeiRegistrationWindowMixin".equals(mixinClassName)) {
+            boolean startResolved = hasMethod(targetClass, "start", "()V");
+            boolean stopResolved = hasMethod(targetClass, "stop", "()V");
+            if (!startResolved || !stopResolved) {
+                String reason = "JeiStarter window methods missing (start=" + startResolved + ", stop=" + stopResolved + ")";
+                markDegraded("M33", reason);
+                markDegraded("M34", reason);
+            }
+        } else if ("com.atmmemopt.mixin.tick.BiomeManagerCacheMixin".equals(mixinClassName)) {
+            // Both HEAD and RETURN injectors target this method; if it is gone, neither
+            // half of the cache pair resolves and the module must not claim to be active.
+            boolean getBiomeResolved = hasMethod(targetClass, "getBiome",
+                    "(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/core/Holder;");
+            if (!getBiomeResolved) {
+                markDegraded("M45", "BiomeManager.getBiome(BlockPos) not found");
             }
         }
     }
