@@ -31,9 +31,13 @@ class JeiUidCacheKeyTest {
     @Test
     void itemUsesIdentityNotEquals() {
         // Registry items are singletons; identity avoids a third-party equals() conflating items.
-        Object item = new Object();
-        Object equalButDistinct = new Object();
-        assertEquals(item, equalButDistinct); // both plain Objects -> equals() true
+        // Two distinct String instances are equals() but not identical, so value equality
+        // must NOT merge keys. (Plain `new Object()` pairs are already unequal by identity,
+        // so they cannot express this premise.)
+        Object item = new String("item");
+        Object equalButDistinct = new String("item");
+        assertEquals(item, equalButDistinct); // value-equal...
+        assertNotSame(item, equalButDistinct); // ...but distinct instances
         JeiUidCacheKey a = new JeiUidCacheKey(STACK, item, "components", 1, "ctx");
         JeiUidCacheKey b = new JeiUidCacheKey(STACK, equalButDistinct, "components", 1, "ctx");
         assertNotEquals(a, b);
