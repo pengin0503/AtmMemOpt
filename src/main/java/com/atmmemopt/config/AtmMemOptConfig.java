@@ -100,6 +100,9 @@ public final class AtmMemOptConfig {
     public static final ModConfigSpec.BooleanValue ENABLE_KUBEJS_SKIP_LOG_OPT;
     public static final ModConfigSpec.BooleanValue ENABLE_HOPPER_OPT;
     public static final ModConfigSpec.BooleanValue ENABLE_STARTUP_SAMPLER;
+    public static final ModConfigSpec.BooleanValue ENABLE_PARALLEL_RECIPE_DECODE;
+    public static final ModConfigSpec.IntValue PARALLEL_RECIPE_DECODE_MIN_RECIPES;
+    public static final ModConfigSpec.ConfigValue<String> PARALLEL_RECIPE_DECODE_BLOCKLIST;
 
     private static volatile Map<String, String> earlyValues;
 
@@ -462,6 +465,18 @@ public final class AtmMemOptConfig {
                 .comment("Module 31 (Diagnostics, default OFF): Sample ALL thread stacks every 50ms from AtmMemOpt's constructor until the title screen (or a 240s timeout) and write a bounded aggregate to logs/atmmemopt-startup-samples.txt. Requires restart (read at mod construction).")
                 .define("enableStartupSampler", false);
 
+        ENABLE_PARALLEL_RECIPE_DECODE = builder
+                .comment("Module 32 (World Load): Parallelize the per-recipe DFU codec decode in vanilla RecipeManager.apply() on a bounded daemon-worker pool; assembly of byName/byType stays sequential and keeps vanilla iteration order. Requires restart (mixin toggle read at startup).")
+                .define("enableParallelRecipeDecode", true);
+
+        PARALLEL_RECIPE_DECODE_MIN_RECIPES = builder
+                .comment("Module 32: Minimum recipe count before parallel decode is used. Below this the exact vanilla path runs on the calling thread. Applied on config reload.")
+                .defineInRange("parallelRecipeDecodeMinRecipes", 2000, 0, 1000000);
+
+        PARALLEL_RECIPE_DECODE_BLOCKLIST = builder
+                .comment("Module 32: Comma-separated recipe serializer type ids (e.g. kubejs:shaped,create:sequenced_assembly) that must always be decoded sequentially. Types that fail in a parallel worker are also learned into an in-memory (per-JVM) blocklist. Applied on config reload.")
+                .define("parallelRecipeDecodeBlocklist", "");
+
         builder.pop();
         SPEC = builder.build();
     }
@@ -498,6 +513,15 @@ public final class AtmMemOptConfig {
         LOGGER.warn("[AtmMemOpt] Invalid boolean value '{}' for '{}' in config/atmmemopt-common.toml; using default {}.",
                 value, key, defaultValue);
         return defaultValue;
+    }
+
+    /**
+     * Reads a string value directly from config/atmmemopt-common.toml during early Mixin loading
+     * (used for Module 32's blocklist before the ModConfigSpec is available).
+     */
+    public static String getEarlyString(String key, String defaultValue) {
+        String raw = loadEarlyValues().get(key);
+        return raw == null ? defaultValue : raw.trim();
     }
 
     private static Map<String, String> loadEarlyValues() {

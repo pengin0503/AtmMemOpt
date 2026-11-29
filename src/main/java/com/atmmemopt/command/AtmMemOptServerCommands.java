@@ -16,6 +16,7 @@ import com.atmmemopt.opt.shapes.VoxelShapeOptHelper;
 import com.atmmemopt.opt.startup.JeiFilterOptHelper;
 import com.atmmemopt.opt.startup.KubeJsSkipLogFilter;
 import com.atmmemopt.opt.startup.KubeJsSkipLogHelper;
+import com.atmmemopt.opt.startup.RecipeParallelDecodeHelper;
 import com.atmmemopt.opt.startup.ReloadProfiler;
 import com.atmmemopt.opt.startup.StartupSampler;
 import com.atmmemopt.opt.tags.TagEntryOptHelper;
@@ -282,6 +283,13 @@ public final class AtmMemOptServerCommands {
                 HopperOptHelper.getEntityScansSkipped()
         )).withStyle(ChatFormatting.GREEN));
 
+        boolean m32Cfg = AtmMemOptConfig.ENABLE_PARALLEL_RECIPE_DECODE.get();
+        sendAndLog(source, logBuf, Component.literal(String.format(
+                "%s (%s)",
+                RecipeParallelDecodeHelper.status(),
+                formatModuleState("M32", m32Cfg)
+        )).withStyle(ChatFormatting.GREEN));
+
         boolean m29Cfg = ModList.get().isLoaded("kubejs") && AtmMemOptConfig.ENABLE_KUBEJS_SKIP_LOG_OPT.get();
         sendAndLog(source, logBuf, Component.literal(String.format(
                 "M29 (KubeJS SkipLog): %s | suppressedInfoSkip=%d, suppressedConditions=%d (filter=%s)",
@@ -366,6 +374,9 @@ public final class AtmMemOptServerCommands {
         int m13Cleared = ClimateParameterOptHelper.clearCache();
         int m16Cleared = TagEntryOptHelper.clearCache();
         int m22Cleared = StyleOptHelper.clearCache();
+        // M32: reset displayed per-apply diagnostics only; the learned blocklist is safety
+        // state and intentionally survives purge (clearing it could re-enable an unsafe serializer).
+        RecipeParallelDecodeHelper.resetDiag();
 
         Component msg = Component.literal(String.format(
                 "[AtmMemOpt] Purged server caches: M3=%d, M6=%d, M7=%d, M10=%d, M12=%d, M13=%d, M16=%d, M22=%d",
