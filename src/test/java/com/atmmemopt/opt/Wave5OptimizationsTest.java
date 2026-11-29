@@ -176,4 +176,20 @@ class Wave5OptimizationsTest {
         assertEquals(4, calls.get());
         com.atmmemopt.opt.render.SkyFogSamplerOptHelper.reset();
     }
+
+    @Test
+    void m43AetherRecipeSkipRejectsNonAetherAndNull() {
+        assertFalse(com.atmmemopt.opt.startup.AetherOptHelper.shouldSkipPrepare(null));
+        assertFalse(com.atmmemopt.opt.startup.AetherOptHelper.shouldSkipPrepare("not-aether"));
+    }
+
+    @Test
+    void m44OracleIndexCounters() {
+        long defBefore = com.atmmemopt.opt.startup.OracleIndexOptHelper.getDeferredCount();
+        long trigBefore = com.atmmemopt.opt.startup.OracleIndexOptHelper.getTriggeredOnDemand();
+        com.atmmemopt.opt.startup.OracleIndexOptHelper.recordDeferred();
+        com.atmmemopt.opt.startup.OracleIndexOptHelper.recordTriggeredOnDemand();
+        assertEquals(defBefore + 1, com.atmmemopt.opt.startup.OracleIndexOptHelper.getDeferredCount());
+        assertEquals(trigBefore + 1, com.atmmemopt.opt.startup.OracleIndexOptHelper.getTriggeredOnDemand());
+    }
 }

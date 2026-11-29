@@ -6,6 +6,7 @@
     "startup.JeiIngredientFilterInvoker",
     "startup.JeiIngredientFilterRegistrationMixin",
     "startup.JeiElementSearchMixin",
+    "startup.OracleSemanticSearchMixin",
     "render.BlockEntityRenderDispatcherMixin",
     "render.MinecraftFpsLimitMixin",
     "render.ParticleEngineMixin",

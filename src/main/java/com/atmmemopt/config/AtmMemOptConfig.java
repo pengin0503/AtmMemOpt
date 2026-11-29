@@ -126,6 +126,8 @@ public final class AtmMemOptConfig {
     public static final ModConfigSpec.BooleanValue ENABLE_ENTITY_PUSH_THROTTLING;
     public static final ModConfigSpec.IntValue ENTITY_PUSH_THROTTLE_DISTANCE;
     public static final ModConfigSpec.BooleanValue ENABLE_SKY_FOG_SAMPLER_CACHE;
+    public static final ModConfigSpec.BooleanValue ENABLE_AETHER_RECIPE_RELOAD_SKIP;
+    public static final ModConfigSpec.BooleanValue ENABLE_ORACLE_INDEX_LAZY_EMBEDDINGS;
 
     private static volatile Map<String, String> earlyValues;
 
@@ -592,6 +594,14 @@ public final class AtmMemOptConfig {
         ENABLE_SKY_FOG_SAMPLER_CACHE = builder
                 .comment("Module 42 (Client CPU / GPU): Cache 6x6x6 biome-blended CubicSampler results in ClientLevel#getSkyColor and FogRenderer#setupColor on a 0.25-block grid (eliminates up to 432 biome Voronoi lookups per frame). Requires restart (mixin toggle read at startup).")
                 .define("enableSkyFogSamplerCache", true);
+
+        ENABLE_AETHER_RECIPE_RELOAD_SKIP = builder
+                .comment("Module 43 (World Load / RAM, Aether): Skip Aether RecipeReloadListener#prepare(), which parses all 50,000+ recipe JSONs (~6.2s + hundreds of MB of garbage) even though its apply() ignores the parsed map and only clears FreezingBlock caches. Requires restart (mixin toggle read at startup).")
+                .define("enableAetherRecipeReloadSkip", true);
+
+        ENABLE_ORACLE_INDEX_LAZY_EMBEDDINGS = builder
+                .comment("Module 44 (Client Startup CPU + Native/Heap RAM, Oracle Index): Lazily defer starting Oracle Index's ONNX Runtime + AllMiniLmL6V2 neural-network embedding thread (~6.8s CPU + ~50-150 MB RAM at startup) until the player actually opens Oracle Index semantic search. Requires restart (mixin toggle read at startup).")
+                .define("enableOracleIndexLazyEmbeddings", true);
 
         builder.pop();
         SPEC = builder.build();

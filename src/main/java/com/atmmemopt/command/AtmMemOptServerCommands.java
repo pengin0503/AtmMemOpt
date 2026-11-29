@@ -372,14 +372,17 @@ public final class AtmMemOptServerCommands {
         )).withStyle(ChatFormatting.GREEN));
 
         boolean m36Cfg = ModList.get().isLoaded("kubejs") && AtmMemOptConfig.ENABLE_KUBEJS_SKIP_ASSET_VALIDATION.get();
+        boolean m43Cfg = ModList.get().isLoaded("aether") && AtmMemOptConfig.ENABLE_AETHER_RECIPE_RELOAD_SKIP.get();
         sendAndLog(source, logBuf, Component.literal(String.format(
-                "M36/37 (Startup/Reload): kubejsAssetSkip=%s (scansSkipped=%d), parallelJson=%s (dirs=%d, files=%d, fallbacks=%d)",
+                "M36/37/43 (Startup/Reload): kubejsAssetSkip=%s (scansSkipped=%d), parallelJson=%s (dirs=%d, files=%d, fallbacks=%d), aetherRecipeSkip=%s (skipped=%d)",
                 formatModuleState("M36", m36Cfg),
                 KubeJsAssetValidationHelper.getScansSkipped(),
                 formatModuleState("M37", AtmMemOptConfig.ENABLE_PARALLEL_JSON_RELOAD.get()),
                 ParallelJsonReloadHelper.getDirectoriesParallelized(),
                 ParallelJsonReloadHelper.getFilesParsedParallel(),
-                ParallelJsonReloadHelper.getFallbacks()
+                ParallelJsonReloadHelper.getFallbacks(),
+                formatModuleState("M43", m43Cfg),
+                com.atmmemopt.opt.startup.AetherOptHelper.getPreparesSkipped()
         )).withStyle(ChatFormatting.GREEN));
 
         sendAndLog(source, logBuf, Component.literal(String.format(

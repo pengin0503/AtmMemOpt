@@ -258,6 +258,16 @@ public final class AtmMemOptCommands {
                 SkyFogSamplerOptHelper.getMisses()
         )).withStyle(ChatFormatting.GREEN));
 
+        if (ModList.get().isLoaded("oracle_index")) {
+            boolean m44Cfg = AtmMemOptConfig.ENABLE_ORACLE_INDEX_LAZY_EMBEDDINGS.get();
+            sendAndLog(source, logBuf, Component.literal(String.format(
+                    "M44 (Oracle Index Lazy ONNX): %s | deferred=%d, triggeredOnDemand=%d",
+                    AtmMemOptServerCommands.formatModuleState("M44", m44Cfg),
+                    com.atmmemopt.opt.startup.OracleIndexOptHelper.getDeferredCount(),
+                    com.atmmemopt.opt.startup.OracleIndexOptHelper.getTriggeredOnDemand()
+            )).withStyle(ChatFormatting.GREEN));
+        }
+
         AtmMemOpt.LOGGER.info("\n{}", logBuf);
         return 1;
     }

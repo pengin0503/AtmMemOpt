@@ -25,6 +25,7 @@ import com.atmmemopt.opt.render.SkyFogSamplerOptHelper;
 import com.atmmemopt.opt.render.UnfocusedFpsLimitHelper;
 import com.atmmemopt.opt.resloc.ResourceLocationOptHelper;
 import com.atmmemopt.opt.shapes.VoxelShapeOptHelper;
+import com.atmmemopt.opt.startup.AetherOptHelper;
 import com.atmmemopt.opt.startup.KubeJsSkipLogFilter;
 import com.atmmemopt.opt.startup.ParallelJsonReloadHelper;
 import com.atmmemopt.opt.startup.RecipeMemoizationHelper;
@@ -79,10 +80,11 @@ public class AtmMemOpt {
 
         modContainer.registerConfig(ModConfig.Type.COMMON, AtmMemOptConfig.SPEC, "atmmemopt-common.toml");
 
-        // M32/M35/M37/M38a: read early config values before ModConfig finishes loading.
+        // M32/M35/M37/M38a/M43: read early config values before ModConfig finishes loading.
         RecipeParallelDecodeHelper.refreshConfig();
         RecipeMemoizationHelper.refreshConfig();
         ParallelJsonReloadHelper.refreshConfig();
+        AetherOptHelper.refreshConfig();
         RegionCompressionOptHelper.applyConfiguredMode();
 
         modEventBus.addListener((ModConfigEvent.Loading event) -> refreshCachedConfig(event.getConfig()));
@@ -170,6 +172,7 @@ public class AtmMemOpt {
         RecipeParallelDecodeHelper.refreshConfig();
         RecipeMemoizationHelper.refreshConfig();
         ParallelJsonReloadHelper.refreshConfig();
+        AetherOptHelper.refreshConfig();
         RegionCompressionOptHelper.applyConfiguredMode();
         if (FMLEnvironment.dist == Dist.CLIENT) {
             ClientInit.refreshConfig();

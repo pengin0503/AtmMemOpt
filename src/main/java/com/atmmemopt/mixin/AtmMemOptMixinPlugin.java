@@ -238,9 +238,25 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
                     && AtmMemOptConfig.getEarlyBoolean("enableKubeJsSkipAssetValidation", true));
         }
 
-        // Module 37 (World Load / Reload): Parallel SimpleJsonResourceReloadListener.scanDirectory
+        // Module 37 + 43 (World Load / Reload): Parallel SimpleJsonResourceReloadListener.scanDirectory
+        // and Aether RecipeReloadListener unused full-recipe prepare() skip.
         if (relative.equals("startup.SimpleJsonReloadMixin")) {
-            return recordAndReturn("M37", AtmMemOptConfig.getEarlyBoolean("enableParallelJsonReload", true));
+            boolean parallelJson = AtmMemOptConfig.getEarlyBoolean("enableParallelJsonReload", true);
+            boolean aetherSkip = isModPresent("aether")
+                    && AtmMemOptConfig.getEarlyBoolean("enableAetherRecipeReloadSkip", true);
+            if (parallelJson) {
+                recordAndReturn("M37", true);
+            }
+            if (aetherSkip) {
+                recordAndReturn("M43", true);
+            }
+            return parallelJson || aetherSkip;
+        }
+
+        // Module 44 (Client Startup CPU + RAM, Oracle Index): Lazy ONNX/embedding thread start
+        if (relative.equals("startup.OracleSemanticSearchMixin")) {
+            return recordAndReturn("M44", isModPresent("oracle_index")
+                    && AtmMemOptConfig.getEarlyBoolean("enableOracleIndexLazyEmbeddings", true));
         }
 
         // Module 30 (Server TPS): HopperBlockEntity solid-block entity scan skip
