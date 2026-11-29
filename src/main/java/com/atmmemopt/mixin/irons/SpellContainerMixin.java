@@ -16,7 +16,7 @@ import java.util.List;
  * Interns containers produced by Iron's Spellbooks' Codec / StreamCodec decode paths.
  *
  * NOTE (E3): the decode logic lives in compiler-generated lambda methods
- * (lambda$static$4 / lambda$static$7). There is no stable, non-synthetic call in the
+ * (lambda$static$5 / lambda$static$8). There is no stable, non-synthetic call in the
  * Codec/StreamCodec *construction* that exposes the decoded ISpellContainer, so a
  * @WrapOperation on construction cannot replace these injectors. No public upstream
  * source was available to pin an alternative name either. These injectors are therefore
@@ -30,7 +30,7 @@ public class SpellContainerMixin {
      * Codec decode lambda (SpellContainer.CODEC).
      * Uses require = 0 so synthetic lambda renumbering in Iron's Spellbooks updates never crashes startup.
      */
-    @Inject(method = "lambda$static$4", at = @At("RETURN"), cancellable = true, require = 0)
+    @Inject(method = "lambda$static$5", at = @At("RETURN"), cancellable = true, require = 0)
     private static void atmmemopt$internCodecDecode(
             Integer maxSpells,
             Boolean spellWheel,
@@ -46,7 +46,7 @@ public class SpellContainerMixin {
      * StreamCodec decode lambda (SpellContainer.STREAM_CODEC).
      * Uses require = 0 so synthetic lambda renumbering in Iron's Spellbooks updates never crashes startup.
      */
-    @Inject(method = "lambda$static$7", at = @At("RETURN"), cancellable = true, require = 0)
+    @Inject(method = "lambda$static$8", at = @At("RETURN"), cancellable = true, require = 0)
     private static void atmmemopt$internStreamDecode(
             FriendlyByteBuf buf,
             CallbackInfoReturnable<ISpellContainer> cir
