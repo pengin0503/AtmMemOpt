@@ -130,6 +130,15 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
             return recordAndReturn("M9d", AtmMemOptConfig.getEarlyBoolean("enableEntityDistanceCulling", true)
                     && AtmMemOptConfig.getEarlyBoolean("enableNameplateCulling", true));
         }
+        // Module 39a (GPU/Client CPU): LightTexture redundant GPU upload skip
+        if (relative.equals("render.LightTextureOptMixin")) {
+            return recordAndReturn("M39a", AtmMemOptConfig.getEarlyBoolean("enableLightTextureCache", true));
+        }
+        // Module 42 (Client CPU/GPU): Sky & Fog CubicSampler biome-blend cache
+        if (relative.equals("render.ClientLevelSkyColorMixin")
+                || relative.equals("render.FogRendererOptMixin")) {
+            return recordAndReturn("M42", AtmMemOptConfig.getEarlyBoolean("enableSkyFogSamplerCache", true));
+        }
 
         // Module 10: DataComponentPatch interning & CoW map sharing
         if (relative.startsWith("patch.")) {
@@ -181,9 +190,24 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
             return recordAndReturn("M21", AtmMemOptConfig.getEarlyBoolean("enableEntityMergeOpt", true));
         }
 
+        // Module 41 (Server TPS): Distant LivingEntity#pushEntities throttling
+        if (relative.equals("tick.EntityPushThrottleMixin")) {
+            return recordAndReturn("M41", AtmMemOptConfig.getEarlyBoolean("enableEntityPushThrottling", true));
+        }
+
+        // Module 40c (RAM): PlainTextContents.LiteralContents interning (must precede text.* M22 branch)
+        if (relative.equals("text.PlainTextContentsInternMixin")) {
+            return recordAndReturn("M40c", AtmMemOptConfig.getEarlyBoolean("enableLiteralContentsInternOpt", true));
+        }
+
         // Module 22: plain Style interning (Style#create factory path only, never setStyle)
         if (relative.startsWith("text.")) {
             return recordAndReturn("M22", AtmMemOptConfig.getEarlyBoolean("enablePlainStyleInterning", true));
+        }
+
+        // Module 40a/b (RAM): NBT CompoundTag key & StringTag interning
+        if (relative.startsWith("nbt.")) {
+            return recordAndReturn("M40", AtmMemOptConfig.getEarlyBoolean("enableNbtInternOpt", true));
         }
 
         // Module 24: font glyph NativeImage diagnostics (default OFF; no release hook)
@@ -208,6 +232,17 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
                     && AtmMemOptConfig.getEarlyBoolean("enableKubeJsSkipLogOpt", true));
         }
 
+        // Module 36 (Startup / Disk I/O, KubeJS): KubeFileResourcePack#scanForInvalidFiles skip
+        if (relative.equals("startup.KubeJsAssetValidationMixin")) {
+            return recordAndReturn("M36", isModPresent("kubejs")
+                    && AtmMemOptConfig.getEarlyBoolean("enableKubeJsSkipAssetValidation", true));
+        }
+
+        // Module 37 (World Load / Reload): Parallel SimpleJsonResourceReloadListener.scanDirectory
+        if (relative.equals("startup.SimpleJsonReloadMixin")) {
+            return recordAndReturn("M37", AtmMemOptConfig.getEarlyBoolean("enableParallelJsonReload", true));
+        }
+
         // Module 30 (Server TPS): HopperBlockEntity solid-block entity scan skip
         if (relative.equals("tick.HopperOptMixin")) {
             return recordAndReturn("M30", AtmMemOptConfig.getEarlyBoolean("enableHopperOpt", true));
@@ -222,7 +257,10 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
             if (parallel) {
                 recordAndReturn("M32", true);
             }
-            return recordAndReturn("M35", memo);
+            if (memo) {
+                recordAndReturn("M35", true);
+            }
+            return parallel || memo;
         }
 
         // Module 33 (Client, JEI): UID memoization during JEI registration.

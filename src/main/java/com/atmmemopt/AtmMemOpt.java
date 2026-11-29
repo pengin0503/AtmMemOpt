@@ -15,21 +15,29 @@ import com.atmmemopt.opt.jei.JeiParallelAddRecipesHelper;
 import com.atmmemopt.opt.jei.JeiFuelRecipeCacheHelper;
 import com.atmmemopt.opt.jei.JeiTypedItemStackOptHelper;
 import com.atmmemopt.opt.jei.JeiUidMemoizationHelper;
+import com.atmmemopt.opt.nbt.NbtInternOptHelper;
 import com.atmmemopt.opt.patch.DataComponentPatchOptHelper;
 import com.atmmemopt.opt.render.BerCullingHelper;
 import com.atmmemopt.opt.render.EntityCullingHelper;
+import com.atmmemopt.opt.render.LightTextureOptHelper;
 import com.atmmemopt.opt.render.ParticleCullingHelper;
+import com.atmmemopt.opt.render.SkyFogSamplerOptHelper;
 import com.atmmemopt.opt.render.UnfocusedFpsLimitHelper;
 import com.atmmemopt.opt.resloc.ResourceLocationOptHelper;
 import com.atmmemopt.opt.shapes.VoxelShapeOptHelper;
 import com.atmmemopt.opt.startup.KubeJsSkipLogFilter;
+import com.atmmemopt.opt.startup.ParallelJsonReloadHelper;
 import com.atmmemopt.opt.startup.RecipeMemoizationHelper;
 import com.atmmemopt.opt.startup.RecipeParallelDecodeHelper;
 import com.atmmemopt.opt.startup.ReloadProfiler;
+import com.atmmemopt.opt.startup.StartupLogSpamFilter;
 import com.atmmemopt.opt.startup.StartupSampler;
+import com.atmmemopt.opt.storage.RegionCompressionOptHelper;
 import com.atmmemopt.opt.tags.TagEntryOptHelper;
+import com.atmmemopt.opt.text.LiteralContentsOptHelper;
 import com.atmmemopt.opt.text.StyleOptHelper;
 import com.atmmemopt.opt.tick.EntityMergeOptHelper;
+import com.atmmemopt.opt.tick.EntityPushThrottleHelper;
 import com.atmmemopt.opt.tick.MobAiThrottleHelper;
 import com.mojang.logging.LogUtils;
 import net.minecraft.client.gui.screens.TitleScreen;
@@ -66,11 +74,16 @@ public class AtmMemOpt {
         // self-gates on KubeJS presence and the early-read value of enableKubeJsSkipLogOpt.
         KubeJsSkipLogFilter.install();
 
+        // M38b: install targeted startup/reload log-spam filter early to cut disk I/O.
+        StartupLogSpamFilter.install();
+
         modContainer.registerConfig(ModConfig.Type.COMMON, AtmMemOptConfig.SPEC, "atmmemopt-common.toml");
 
-        // M32/M35: read toggles/threshold/cap early too (apply may run before ModConfig load).
+        // M32/M35/M37/M38a: read early config values before ModConfig finishes loading.
         RecipeParallelDecodeHelper.refreshConfig();
         RecipeMemoizationHelper.refreshConfig();
+        ParallelJsonReloadHelper.refreshConfig();
+        RegionCompressionOptHelper.applyConfiguredMode();
 
         modEventBus.addListener((ModConfigEvent.Loading event) -> refreshCachedConfig(event.getConfig()));
         modEventBus.addListener((ModConfigEvent.Reloading event) -> refreshCachedConfig(event.getConfig()));
@@ -112,11 +125,17 @@ public class AtmMemOpt {
         ClimateParameterOptHelper.clearCache();
         TagEntryOptHelper.clearCache();
         StyleOptHelper.clearCache();
+        LiteralContentsOptHelper.clearCache();
+        NbtInternOptHelper.clearCache();
         RecipeMemoizationHelper.clearCache();
         RecipeParallelDecodeHelper.resetDiag();
-        if (FMLEnvironment.dist == Dist.CLIENT && ModList.get().isLoaded("jei")) {
-            JeiUidMemoBridge.clearCache();
-            JeiParallelBridge.resetDiag();
+        if (FMLEnvironment.dist == Dist.CLIENT) {
+            LightTextureOptHelper.reset();
+            SkyFogSamplerOptHelper.reset();
+            if (ModList.get().isLoaded("jei")) {
+                JeiUidMemoBridge.clearCache();
+                JeiParallelBridge.resetDiag();
+            }
         }
         // Strong Class keys in the render diag maps must not survive logout/server stop.
         BerCullingHelper.clearClassStats();
@@ -138,14 +157,20 @@ public class AtmMemOpt {
         TagEntryOptHelper.refreshConfig();
         ReloadProfiler.refreshConfig();
         KubeJsSkipLogFilter.refreshConfig();
+        StartupLogSpamFilter.refreshConfig();
         StyleOptHelper.refreshConfig();
+        LiteralContentsOptHelper.refreshConfig();
+        NbtInternOptHelper.refreshConfig();
         if (ModList.get().isLoaded("irons_spellbooks")) {
             IronsCacheBridge.refreshConfig();
         }
         MobAiThrottleHelper.refreshConfig();
+        EntityPushThrottleHelper.refreshConfig();
         EntityMergeOptHelper.refreshConfig();
         RecipeParallelDecodeHelper.refreshConfig();
         RecipeMemoizationHelper.refreshConfig();
+        ParallelJsonReloadHelper.refreshConfig();
+        RegionCompressionOptHelper.applyConfiguredMode();
         if (FMLEnvironment.dist == Dist.CLIENT) {
             ClientInit.refreshConfig();
         }
@@ -190,6 +215,7 @@ public class AtmMemOpt {
                         int cleared = BakedQuadOptHelper.clearCache();
                         ModelVertexOptHelper.clearCache();
                         StyleOptHelper.clearCache();
+                        LiteralContentsOptHelper.clearCache();
                         if (cleared > 0) {
                             LOGGER.debug("[AtmMemOpt] Cleared {} BakedQuad cache entries on resource reload.", cleared);
                         }
@@ -205,6 +231,8 @@ public class AtmMemOpt {
             UnfocusedFpsLimitHelper.refreshConfig();
             ParticleCullingHelper.refreshConfig();
             EntityCullingHelper.refreshConfig();
+            LightTextureOptHelper.refreshConfig();
+            SkyFogSamplerOptHelper.refreshConfig();
             BakedQuadOptHelper.refreshConfig();
             ModelVertexOptHelper.refreshConfig();
             JeiTypedItemStackOptHelper.refreshConfig();

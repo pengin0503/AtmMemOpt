@@ -14,10 +14,12 @@ import java.util.concurrent.atomic.LongAdder;
 public final class ParticleCullingHelper {
     private static final LongAdder CULLED_DISTANCE = new LongAdder();
     private static final LongAdder CULLED_UNFOCUSED = new LongAdder();
+    private static final LongAdder SHADOW_PASS_RENDER_SKIPPED = new LongAdder();
 
     private static volatile int cachedMaxDist = 48;
     private static volatile double cachedMaxDistSq = 48.0D * 48.0D;
     private static volatile boolean cachedUnfocusedSkip = true;
+    private static volatile boolean cachedShadowPassSkip = true;
     private static volatile boolean configLoaded = false;
 
     private ParticleCullingHelper() {
@@ -29,6 +31,7 @@ public final class ParticleCullingHelper {
             cachedMaxDist = dist;
             cachedMaxDistSq = (double) dist * (double) dist;
             cachedUnfocusedSkip = AtmMemOptConfig.UNFOCUSED_SKIP_PARTICLES.get();
+            cachedShadowPassSkip = AtmMemOptConfig.ENABLE_SHADOW_PASS_PARTICLE_SKIP.get();
             configLoaded = true;
         } catch (IllegalStateException ignored) {
         }
@@ -38,6 +41,15 @@ public final class ParticleCullingHelper {
         if (!configLoaded && AtmMemOptConfig.isSpecLoaded()) {
             refreshConfig();
         }
+    }
+
+    public static boolean shouldSkipShadowPassRender() {
+        ensureConfigLoaded();
+        if (cachedShadowPassSkip && IrisShadowStateBridge.isShadowPassActive()) {
+            SHADOW_PASS_RENDER_SKIPPED.increment();
+            return true;
+        }
+        return false;
     }
 
     public static boolean shouldCull(double x, double y, double z) {
@@ -80,6 +92,10 @@ public final class ParticleCullingHelper {
 
     public static long getCulledUnfocused() {
         return CULLED_UNFOCUSED.sum();
+    }
+
+    public static long getShadowPassRenderSkipped() {
+        return SHADOW_PASS_RENDER_SKIPPED.sum();
     }
 
     public static long getTotalCulled() {

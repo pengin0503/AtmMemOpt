@@ -14,10 +14,13 @@ import com.atmmemopt.opt.jei.JeiParallelAddRecipesHelper;
 import com.atmmemopt.opt.jei.JeiFuelRecipeCacheHelper;
 import com.atmmemopt.opt.jei.JeiTypedItemStackOptHelper;
 import com.atmmemopt.opt.jei.JeiUidMemoizationHelper;
+import com.atmmemopt.opt.nbt.NbtInternOptHelper;
 import com.atmmemopt.opt.patch.DataComponentPatchOptHelper;
 import com.atmmemopt.opt.render.BerCullingHelper;
 import com.atmmemopt.opt.render.EntityCullingHelper;
+import com.atmmemopt.opt.render.LightTextureOptHelper;
 import com.atmmemopt.opt.render.ParticleCullingHelper;
+import com.atmmemopt.opt.render.SkyFogSamplerOptHelper;
 import com.atmmemopt.opt.render.UnfocusedFpsLimitHelper;
 import com.atmmemopt.opt.resloc.ResourceLocationOptHelper;
 import com.atmmemopt.opt.shapes.VoxelShapeOptHelper;
@@ -26,6 +29,7 @@ import com.atmmemopt.opt.startup.RecipeMemoizationHelper;
 import com.atmmemopt.opt.startup.RecipeParallelDecodeHelper;
 import com.atmmemopt.opt.startup.ReloadProfiler;
 import com.atmmemopt.opt.tags.TagEntryOptHelper;
+import com.atmmemopt.opt.text.LiteralContentsOptHelper;
 import com.atmmemopt.opt.text.StyleOptHelper;
 import com.atmmemopt.opt.texture.SpriteMipmapReleaseHelper;
 import com.mojang.brigadier.CommandDispatcher;
@@ -242,6 +246,18 @@ public final class AtmMemOptCommands {
             )).withStyle(ChatFormatting.GREEN));
         }
 
+        sendAndLog(source, logBuf, Component.literal(String.format(
+                "M39/42 (GPU/Client Opt): lightTex=%s (skipped=%d, ran=%d), shadowParticleSkips=%d, skyFogCache=%s (skyHits=%d, fogHits=%d, misses=%d)",
+                AtmMemOptServerCommands.formatModuleState("M39a", AtmMemOptConfig.ENABLE_LIGHT_TEXTURE_CACHE.get()),
+                LightTextureOptHelper.getUpdatesSkipped(),
+                LightTextureOptHelper.getUpdatesExecuted(),
+                ParticleCullingHelper.getShadowPassRenderSkipped(),
+                AtmMemOptServerCommands.formatModuleState("M42", AtmMemOptConfig.ENABLE_SKY_FOG_SAMPLER_CACHE.get()),
+                SkyFogSamplerOptHelper.getSkyHits(),
+                SkyFogSamplerOptHelper.getFogHits(),
+                SkyFogSamplerOptHelper.getMisses()
+        )).withStyle(ChatFormatting.GREEN));
+
         AtmMemOpt.LOGGER.info("\n{}", logBuf);
         return 1;
     }
@@ -346,14 +362,15 @@ public final class AtmMemOptCommands {
         RecipeParallelDecodeHelper.resetDiag();
         int m35Cleared = RecipeMemoizationHelper.clearCache();
         RecipeMemoizationHelper.resetDiag();
+        int m40Cleared = NbtInternOptHelper.clearCache() + LiteralContentsOptHelper.clearCache();
         if (ModList.get().isLoaded("jei")) {
             JeiParallelBridge.resetDiag();
         }
 
         Component msg = Component.literal(String.format(
-                "[AtmMemOpt] Purged caches: M3=%d, M4=%d, M6=%d, M7=%d, M10=%d, M12=%d, M13=%d, M15=%d, M16=%d, M22=%d, M27=%d, M28=%d, M33=%d, M35=%d",
+                "[AtmMemOpt] Purged caches: M3=%d, M4=%d, M6=%d, M7=%d, M10=%d, M12=%d, M13=%d, M15=%d, M16=%d, M22=%d, M27=%d, M28=%d, M33=%d, M35=%d, M40=%d",
                 m3Cleared, m4Cleared, m6Cleared, m7Cleared, m10Cleared, m12Cleared, m13Cleared, m15Cleared, m16Cleared,
-                m22Cleared, m27Cleared, m28Cleared, m33Cleared, m35Cleared
+                m22Cleared, m27Cleared, m28Cleared, m33Cleared, m35Cleared, m40Cleared
         )).withStyle(ChatFormatting.GREEN);
         source.sendSuccess(() -> msg, false);
         AtmMemOpt.LOGGER.info("{}", msg.getString());

@@ -36,6 +36,7 @@ public final class EntityCullingHelper {
     private static volatile int cachedBlobShadowDist = 24;
     private static volatile double cachedBlobShadowDistSq = 24.0D * 24.0D;
     private static volatile double cachedSmallBlobShadowDistSq = 12.0D * 12.0D;
+    private static volatile boolean cachedIrisBlobShadowSkip = true;
     private static volatile List<? extends String> cachedWhitelist = List.of();
     private static volatile boolean configLoaded = false;
 
@@ -93,6 +94,7 @@ public final class EntityCullingHelper {
             cachedBlobShadowDistSq = blobShadow > 0 ? (double) blobShadow * (double) blobShadow : 0.0D;
             double smallBlob = blobShadow * 0.5D;
             cachedSmallBlobShadowDistSq = blobShadow > 0 ? smallBlob * smallBlob : 0.0D;
+            cachedIrisBlobShadowSkip = AtmMemOptConfig.ENABLE_IRIS_BLOB_SHADOW_SKIP.get();
             cachedWhitelist = List.copyOf(AtmMemOptConfig.ENTITY_CULLING_WHITELIST.get());
             whitelistCache = createWhitelistCache();
             configLoaded = true;
@@ -174,6 +176,10 @@ public final class EntityCullingHelper {
             return false;
         }
         ensureConfigLoaded();
+        if (cachedIrisBlobShadowSkip && IrisShadowStateBridge.isShaderPackInUse()) {
+            BLOB_SHADOWS_CULLED.increment();
+            return true;
+        }
         if (cachedBlobShadowDist <= 0) {
             return false;
         }
