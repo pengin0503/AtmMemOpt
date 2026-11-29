@@ -17,7 +17,6 @@ import net.minecraft.world.item.crafting.Recipe;
 import net.minecraft.world.item.crafting.RecipeHolder;
 import net.minecraft.world.item.crafting.RecipeManager;
 import net.minecraft.world.item.crafting.RecipeType;
-import net.neoforged.neoforge.common.conditions.ConditionalOps;
 import net.neoforged.neoforge.common.conditions.WithConditions;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -51,12 +50,6 @@ import java.util.concurrent.Callable;
 public abstract class RecipeManagerMixin {
     /** Same logger name as the vanilla RecipeManager LOGGER (LogUtils.getLogger()). */
     private static final Logger LOGGER = LoggerFactory.getLogger(RecipeManager.class);
-
-    /** NeoForge-injected inherited helper that supplies the conditional-aware RegistryOps. */
-    @Shadow
-    protected final ConditionalOps<JsonElement> makeConditionalOps() {
-        return null;
-    }
 
     /** Vanilla field: the same lookup provider used by makeConditionalOps() (tags included). */
     @Shadow
@@ -97,7 +90,7 @@ public abstract class RecipeManagerMixin {
 
         ImmutableMultimap.Builder<RecipeType<?>, RecipeHolder<?>> builder = ImmutableMultimap.builder();
         ImmutableMap.Builder<ResourceLocation, RecipeHolder<?>> builder1 = ImmutableMap.builder();
-        RegistryOps<JsonElement> registryops = this.makeConditionalOps();
+        RegistryOps<JsonElement> registryops = ((ContextAwareReloadListenerInvoker) (Object) this).atmmemopt$makeConditionalOps();
 
         // Global key computation happens on the main thread before any decode. A null key
         // (unknown tags/scripts/etc.) means "decode everything fresh, cache nothing".

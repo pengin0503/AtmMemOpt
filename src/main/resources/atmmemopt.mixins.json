@@ -77,6 +77,7 @@
     "tick.HopperOptMixin",
     "tick.EntityPushThrottleMixin",
     "tick.BiomeManagerCacheMixin",
+    "recipe.ContextAwareReloadListenerInvoker",
     "recipe.RecipeManagerAccessor",
     "recipe.RecipeManagerMixin",
     "text.StyleAccessor",
