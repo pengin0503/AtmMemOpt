@@ -2,7 +2,9 @@ package com.atmmemopt.opt;
 
 import com.atmmemopt.opt.nbt.NbtInternOptHelper;
 import com.atmmemopt.opt.render.LightTextureOptHelper;
+import com.atmmemopt.opt.render.SkyFogSamplerOptHelper;
 import com.atmmemopt.opt.startup.KubeJsAssetValidationHelper;
+import com.atmmemopt.opt.startup.KubeJsSkipLogFilter;
 import com.atmmemopt.opt.startup.ParallelJsonReloadHelper;
 import com.atmmemopt.opt.startup.StartupLogSpamFilter;
 import com.atmmemopt.opt.storage.RegionCompressionOptHelper;
@@ -10,13 +12,23 @@ import com.atmmemopt.opt.text.LiteralContentsOptHelper;
 import com.atmmemopt.opt.tick.EntityPushThrottleHelper;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.network.chat.contents.PlainTextContents;
+import net.minecraft.world.phys.Vec3;
 import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.core.Filter;
+import org.apache.logging.log4j.core.LogEvent;
+import org.apache.logging.log4j.core.filter.AbstractFilter;
+import org.apache.logging.log4j.core.impl.Log4jLogEvent;
+import org.apache.logging.log4j.message.Message;
+import org.apache.logging.log4j.message.SimpleMessage;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import java.lang.reflect.Constructor;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UnknownFormatConversionException;
 import java.util.concurrent.Callable;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -87,6 +99,21 @@ class Wave5OptimizationsTest {
 
         assertTrue(StartupLogSpamFilter.shouldSuppress("net.minecraft.client.ClientRecipeBook", Level.WARN, "Unknown recipe category: foo:bar"));
         assertFalse(StartupLogSpamFilter.shouldSuppress("other.logger", Level.INFO, "listResources called: packType=SERVER_DATA"));
+    }
+
+    @Test
+    void m38bMalformedFormattedMessageIsNeutralAndNeverThrowsFromFilters() throws Exception {
+        // A malformed parameterized message must not escape either Log4j2 filter.
+        LogEvent badStartup = logEvent("potionsmaster", Level.INFO, new ThrowingMessage());
+        assertEquals(Filter.Result.NEUTRAL, newFilter(StartupLogSpamFilter.class).filter(badStartup));
+
+        LogEvent badKubeJs = logEvent(KubeJsSkipLogFilter.LOGGER_NAME, Level.INFO, new ThrowingMessage());
+        assertEquals(Filter.Result.NEUTRAL, newFilter(KubeJsSkipLogFilter.class).filter(badKubeJs));
+
+        // The guard must not change normal behaviour: a real spam message is still denied.
+        LogEvent good = logEvent("potionsmaster", Level.INFO,
+                new SimpleMessage("listResources called: SERVER_DATA"));
+        assertEquals(Filter.Result.DENY, newFilter(StartupLogSpamFilter.class).filter(good));
     }
 
     @Test
@@ -178,6 +205,83 @@ class Wave5OptimizationsTest {
     }
 
     @Test
+    void m42SkyFogQuantizationGridAndTimeBuckets() {
+        SkyFogSamplerOptHelper.reset();
+        Vec3 pos = new Vec3(1.01, 2.01, 3.01);
+        Vec3 skyResult = new Vec3(9, 0, 0);
+        SkyFogSamplerOptHelper.storeSky(11, pos, skyResult);
+        // Same 1/16 cell (floor(coord * 16)) hits.
+        assertSame(skyResult, SkyFogSamplerOptHelper.tryGetSky(11, pos.add(0.01, 0.01, 0.01)));
+        // Crossing any cell boundary, changing level, or a null position misses.
+        assertNull(SkyFogSamplerOptHelper.tryGetSky(11, new Vec3(1.07, 2.01, 3.01)));
+        assertNull(SkyFogSamplerOptHelper.tryGetSky(12, pos));
+        assertNull(SkyFogSamplerOptHelper.tryGetSky(11, null));
+
+        Vec3 fogResult = new Vec3(0, 8, 0);
+        SkyFogSamplerOptHelper.storeFog(11, pos, 0.5f, fogResult);
+        // round(timeOfDay * 1024): 0.5001 stays in the 512 bucket; 0.5005 moves to 513.
+        assertSame(fogResult, SkyFogSamplerOptHelper.tryGetFog(11, pos, 0.5001f));
+        assertNull(SkyFogSamplerOptHelper.tryGetFog(11, pos, 0.5005f));
+        assertNull(SkyFogSamplerOptHelper.tryGetFog(12, pos, 0.5f));
+
+        SkyFogSamplerOptHelper.reset();
+        assertNull(SkyFogSamplerOptHelper.tryGetSky(11, pos));
+        assertNull(SkyFogSamplerOptHelper.tryGetFog(11, pos, 0.5f));
+    }
+
+    @Test
+    void m42SkyFogEntriesArePublishedAtomicallyAcrossThreads() throws Exception {
+        SkyFogSamplerOptHelper.reset();
+        Vec3 posA = new Vec3(0.1, 0.1, 0.1);   // quantized to (1,1,1)
+        Vec3 posB = new Vec3(10.0, 10.0, 10.0); // quantized to (160,160,160)
+        Vec3 skyA = new Vec3(1, 0, 0);
+        Vec3 skyB = new Vec3(2, 0, 0);
+        Vec3 fogA = new Vec3(0, 1, 0);
+        Vec3 fogB = new Vec3(0, 2, 0);
+
+        AtomicBoolean done = new AtomicBoolean();
+        Thread writer = new Thread(() -> {
+            for (int i = 0; i < 20_000; i++) {
+                if ((i & 1) == 0) {
+                    SkyFogSamplerOptHelper.storeSky(7, posA, skyA);
+                    SkyFogSamplerOptHelper.storeFog(7, posA, 0.25f, fogA);
+                } else {
+                    SkyFogSamplerOptHelper.storeSky(8, posB, skyB);
+                    SkyFogSamplerOptHelper.storeFog(8, posB, 0.75f, fogB);
+                }
+            }
+            done.set(true);
+        });
+        writer.start();
+        try {
+            // Invariant: any hit must return the Vec3 belonging to the key queried, never a
+            // coordinate/result mix from two different stores. Holds for every interleaving
+            // with one immutable holder per cache; no timing assumption is made here.
+            while (!done.get()) {
+                Vec3 s = SkyFogSamplerOptHelper.tryGetSky(7, posA);
+                if (s != null) {
+                    assertSame(skyA, s);
+                }
+                s = SkyFogSamplerOptHelper.tryGetSky(8, posB);
+                if (s != null) {
+                    assertSame(skyB, s);
+                }
+                Vec3 f = SkyFogSamplerOptHelper.tryGetFog(7, posA, 0.25f);
+                if (f != null) {
+                    assertSame(fogA, f);
+                }
+                f = SkyFogSamplerOptHelper.tryGetFog(8, posB, 0.75f);
+                if (f != null) {
+                    assertSame(fogB, f);
+                }
+            }
+        } finally {
+            writer.join();
+            SkyFogSamplerOptHelper.reset();
+        }
+    }
+
+    @Test
     void m43AetherRecipeSkipRejectsNonAetherAndNull() {
         assertFalse(com.atmmemopt.opt.startup.AetherOptHelper.shouldSkipPrepare(null));
         assertFalse(com.atmmemopt.opt.startup.AetherOptHelper.shouldSkipPrepare("not-aether"));
@@ -203,6 +307,46 @@ class Wave5OptimizationsTest {
         assertEquals(com.atmmemopt.OptCategory.LOAD, com.atmmemopt.OptCategory.ofModule("M44"));
         assertEquals(com.atmmemopt.OptCategory.IO, com.atmmemopt.OptCategory.ofModule("M38a"));
         assertEquals(com.atmmemopt.OptCategory.DIAG, com.atmmemopt.OptCategory.ofModule("M5"));
+    }
+
+    private static LogEvent logEvent(String loggerName, Level level, Message message) {
+        return Log4jLogEvent.newBuilder()
+                .setLoggerName(loggerName)
+                .setLevel(level)
+                .setMessage(message)
+                .build();
+    }
+
+    /** Filters are singletons with private constructors; instantiate directly for the guard test. */
+    private static <T extends AbstractFilter> T newFilter(Class<T> type) throws Exception {
+        Constructor<T> ctor = type.getDeclaredConstructor();
+        ctor.setAccessible(true);
+        return ctor.newInstance();
+    }
+
+    /** Simulates a malformed parameterized log message whose formatting throws. */
+    private static final class ThrowingMessage implements Message {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        public String getFormattedMessage() {
+            throw new UnknownFormatConversionException("q");
+        }
+
+        @Override
+        public String getFormat() {
+            return "bad %q message";
+        }
+
+        @Override
+        public Object[] getParameters() {
+            return new Object[0];
+        }
+
+        @Override
+        public Throwable getThrowable() {
+            return null;
+        }
     }
 
     @Test

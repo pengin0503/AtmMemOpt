@@ -97,17 +97,37 @@ public final class ParallelJsonReloadHelper {
             try {
                 outcomes.add(futures.get(i).get());
             } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
                 FALLBACKS.increment();
-                // Cancel remaining queued tasks and finish sequentially on calling thread.
+                // Cancel unfinished tasks and finish sequentially on the calling thread.
+                // The interrupt flag is intentionally restored only AFTER this loop: fallback
+                // tasks perform real I/O (resource.openAsReader()), which can fail immediately
+                // with ClosedByInterruptException if the flag is already set.
                 for (int j = i; j < n; j++) {
-                    futures.get(j).cancel(false);
-                    try {
-                        outcomes.add(ParseOutcome.ok(tasks.get(j).call()));
-                    } catch (Throwable t) {
-                        outcomes.add(ParseOutcome.fail(t));
+                    Future<ParseOutcome<T>> future = futures.get(j);
+                    if (future.isDone()) {
+                        // A worker already produced this result: reuse it instead of re-running
+                        // the task, and keep 'outcomes' index-aligned with the input tasks.
+                        try {
+                            outcomes.add(future.get());
+                        } catch (InterruptedException ie) {
+                            // get() on a completed future must not block; keep the flag clear
+                            // until the whole fallback has finished.
+                            outcomes.add(ParseOutcome.fail(ie));
+                        } catch (ExecutionException ee) {
+                            outcomes.add(ParseOutcome.fail(ee.getCause() != null ? ee.getCause() : ee));
+                        } catch (Throwable t) {
+                            outcomes.add(ParseOutcome.fail(t));
+                        }
+                    } else {
+                        future.cancel(true);
+                        try {
+                            outcomes.add(ParseOutcome.ok(tasks.get(j).call()));
+                        } catch (Throwable t) {
+                            outcomes.add(ParseOutcome.fail(t));
+                        }
                     }
                 }
+                Thread.currentThread().interrupt();
                 break;
             } catch (ExecutionException e) {
                 outcomes.add(ParseOutcome.fail(e.getCause() != null ? e.getCause() : e));

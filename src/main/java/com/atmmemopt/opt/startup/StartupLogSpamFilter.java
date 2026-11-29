@@ -131,7 +131,14 @@ public final class StartupLogSpamFilter extends AbstractFilter {
                 && !loggerName.equals("net.minecraft.client.ClientRecipeBook")) {
             return Result.NEUTRAL;
         }
-        String msg = event.getMessage() != null ? event.getMessage().getFormattedMessage() : null;
+        String msg;
+        try {
+            msg = event.getMessage() != null ? event.getMessage().getFormattedMessage() : null;
+        } catch (Throwable t) {
+            // A malformed Message (e.g. UnknownFormatConversionException) must not throw
+            // out of a Log4j2 filter and disrupt logging: treat it as a non-match.
+            return Result.NEUTRAL;
+        }
         if (shouldSuppress(loggerName, level, msg)) {
             SUPPRESSED_COUNT.increment();
             return Result.DENY;

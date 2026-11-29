@@ -23,15 +23,45 @@ public final class SkyFogSamplerOptHelper {
     private static final LongAdder FOG_HITS = new LongAdder();
     private static final LongAdder MISSES = new LongAdder();
 
-    // Render-thread-only 1-entry caches.
-    private static int skyLevelId;
-    private static int skyQx, skyQy, skyQz;
-    private static Vec3 skyCached;
+    // One immutable 1-entry snapshot per cache, published through ONE volatile reference.
+    // Readers therefore see either the complete old entry or the complete new one, never a
+    // mix of coordinates from one store with a Vec3 from another. No locks on the hot path.
+    private static volatile SkyEntry skyEntry;
+    private static volatile FogEntry fogEntry;
 
-    private static int fogLevelId;
-    private static int fogQx, fogQy, fogQz;
-    private static int fogTimeBucket;
-    private static Vec3 fogCached;
+    private static final class SkyEntry {
+        final int levelId;
+        final int qx;
+        final int qy;
+        final int qz;
+        final Vec3 result;
+
+        SkyEntry(int levelId, int qx, int qy, int qz, Vec3 result) {
+            this.levelId = levelId;
+            this.qx = qx;
+            this.qy = qy;
+            this.qz = qz;
+            this.result = result;
+        }
+    }
+
+    private static final class FogEntry {
+        final int levelId;
+        final int qx;
+        final int qy;
+        final int qz;
+        final int timeBucket;
+        final Vec3 result;
+
+        FogEntry(int levelId, int qx, int qy, int qz, int timeBucket, Vec3 result) {
+            this.levelId = levelId;
+            this.qx = qx;
+            this.qy = qy;
+            this.qz = qz;
+            this.timeBucket = timeBucket;
+            this.result = result;
+        }
+    }
 
     private SkyFogSamplerOptHelper() {
     }
@@ -48,10 +78,8 @@ public final class SkyFogSamplerOptHelper {
     }
 
     public static void reset() {
-        skyCached = null;
-        fogCached = null;
-        skyLevelId = 0;
-        fogLevelId = 0;
+        skyEntry = null;
+        fogEntry = null;
     }
 
     public static Vec3 tryGetSky(int levelIdentity, Vec3 scaledPos) {
@@ -61,23 +89,23 @@ public final class SkyFogSamplerOptHelper {
         int qx = (int) Math.floor(scaledPos.x * 16.0D);
         int qy = (int) Math.floor(scaledPos.y * 16.0D);
         int qz = (int) Math.floor(scaledPos.z * 16.0D);
-        Vec3 cached = skyCached;
-        if (cached != null
-                && levelIdentity == skyLevelId
-                && qx == skyQx && qy == skyQy && qz == skyQz) {
+        SkyEntry entry = skyEntry;
+        if (entry != null
+                && levelIdentity == entry.levelId
+                && qx == entry.qx && qy == entry.qy && qz == entry.qz) {
             SKY_HITS.increment();
-            return cached;
+            return entry.result;
         }
         return null;
     }
 
     public static Vec3 storeSky(int levelIdentity, Vec3 scaledPos, Vec3 result) {
         if (enabled && scaledPos != null && result != null) {
-            skyLevelId = levelIdentity;
-            skyQx = (int) Math.floor(scaledPos.x * 16.0D);
-            skyQy = (int) Math.floor(scaledPos.y * 16.0D);
-            skyQz = (int) Math.floor(scaledPos.z * 16.0D);
-            skyCached = result;
+            skyEntry = new SkyEntry(levelIdentity,
+                    (int) Math.floor(scaledPos.x * 16.0D),
+                    (int) Math.floor(scaledPos.y * 16.0D),
+                    (int) Math.floor(scaledPos.z * 16.0D),
+                    result);
             MISSES.increment();
         }
         return result;
@@ -91,25 +119,25 @@ public final class SkyFogSamplerOptHelper {
         int qy = (int) Math.floor(scaledPos.y * 16.0D);
         int qz = (int) Math.floor(scaledPos.z * 16.0D);
         int timeBucket = Math.round(timeOfDay * 1024.0F);
-        Vec3 cached = fogCached;
-        if (cached != null
-                && levelIdentity == fogLevelId
-                && qx == fogQx && qy == fogQy && qz == fogQz
-                && timeBucket == fogTimeBucket) {
+        FogEntry entry = fogEntry;
+        if (entry != null
+                && levelIdentity == entry.levelId
+                && qx == entry.qx && qy == entry.qy && qz == entry.qz
+                && timeBucket == entry.timeBucket) {
             FOG_HITS.increment();
-            return cached;
+            return entry.result;
         }
         return null;
     }
 
     public static Vec3 storeFog(int levelIdentity, Vec3 scaledPos, float timeOfDay, Vec3 result) {
         if (enabled && scaledPos != null && result != null) {
-            fogLevelId = levelIdentity;
-            fogQx = (int) Math.floor(scaledPos.x * 16.0D);
-            fogQy = (int) Math.floor(scaledPos.y * 16.0D);
-            fogQz = (int) Math.floor(scaledPos.z * 16.0D);
-            fogTimeBucket = Math.round(timeOfDay * 1024.0F);
-            fogCached = result;
+            fogEntry = new FogEntry(levelIdentity,
+                    (int) Math.floor(scaledPos.x * 16.0D),
+                    (int) Math.floor(scaledPos.y * 16.0D),
+                    (int) Math.floor(scaledPos.z * 16.0D),
+                    Math.round(timeOfDay * 1024.0F),
+                    result);
             MISSES.increment();
         }
         return result;

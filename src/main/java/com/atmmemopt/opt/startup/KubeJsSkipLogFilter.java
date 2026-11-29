@@ -173,7 +173,14 @@ public final class KubeJsSkipLogFilter extends AbstractFilter {
         if (!Level.INFO.equals(event.getLevel()) || !LOGGER_NAME.equals(event.getLoggerName())) {
             return Result.NEUTRAL;
         }
-        String message = event.getMessage() == null ? null : event.getMessage().getFormattedMessage();
+        String message;
+        try {
+            message = event.getMessage() == null ? null : event.getMessage().getFormattedMessage();
+        } catch (Throwable t) {
+            // Same guard as StartupLogSpamFilter: a malformed Message must never throw
+            // out of a Log4j2 filter and disrupt logging. Treat it as a non-match.
+            return Result.NEUTRAL;
+        }
         if (message == null || !message.startsWith(PREFIX) || !message.endsWith(SUFFIX)) {
             return Result.NEUTRAL;
         }
