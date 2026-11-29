@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -77,17 +78,17 @@ class RecipeParallelDecodeHelperTest {
         // The type is now permanently sequential for this JVM.
         assertTrue(RecipeParallelDecodeHelper.isBlocklisted(type));
 
-        AtomicBoolean ranOnWorker = new AtomicBoolean(false);
+        AtomicReference<String> ranOnWorker = new AtomicReference<>();
         RecipeParallelDecodeHelper.Input<String> later = new RecipeParallelDecodeHelper.Input<>(
                 "atmmemopt_test:later_recipe", type, () -> {
-                    ranOnWorker.set(!Thread.currentThread().getName().startsWith("main"));
+                    ranOnWorker.set(Thread.currentThread().getName());
                     return "later";
                 });
         List<RecipeParallelDecodeHelper.Attempt<String>> laterAttempts =
                 RecipeParallelDecodeHelper.decodeAll(List.of(later), true);
         assertEquals("later", laterAttempts.get(0).value);
         assertFalse(laterAttempts.get(0).parallelAttempted);
-        assertFalse(ranOnWorker.get());
+        assertFalse(ranOnWorker.get().startsWith("AtmMemOpt-RecipeDecode-"));
     }
 
     @Test
