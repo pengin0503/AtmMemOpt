@@ -28,6 +28,7 @@ public final class AtmMemOptConfig {
     public static final ModConfigSpec.BooleanValue ENABLE_LOAD_OPTIMIZATIONS;
     public static final ModConfigSpec.BooleanValue ENABLE_IO_OPTIMIZATIONS;
     public static final ModConfigSpec.BooleanValue ENABLE_DIAGNOSTICS;
+    public static final ModConfigSpec.IntValue AUTO_PURGE_HEAP_THRESHOLD_PERCENT;
 
     public static final ModConfigSpec.BooleanValue ENABLE_OWO_DERIVED_MAP_OPT;
     public static final ModConfigSpec.BooleanValue ENABLE_PATCHED_COMPONENT_MAP_OPT;
@@ -167,6 +168,10 @@ public final class AtmMemOptConfig {
         ENABLE_DIAGNOSTICS = builder
                 .comment("[DIAG] Master switch for diagnostic/profiling tools (individual heavy diagnostics remain OFF by default).")
                 .define("enableDiagnostics", true);
+
+        AUTO_PURGE_HEAP_THRESHOLD_PERCENT = builder
+                .comment("[RAM] Event-driven JVM low-memory guard: automatically purges AtmMemOpt's bounded caches when Heap/Old-Gen usage exceeds this percentage (60s cooldown, 0 disables). Zero polling overhead.")
+                .defineInRange("autoPurgeHeapThresholdPercent", 88, 0, 98);
 
         builder.pop();
 

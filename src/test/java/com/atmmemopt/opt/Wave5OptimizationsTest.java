@@ -204,4 +204,24 @@ class Wave5OptimizationsTest {
         assertEquals(com.atmmemopt.OptCategory.IO, com.atmmemopt.OptCategory.ofModule("M38a"));
         assertEquals(com.atmmemopt.OptCategory.DIAG, com.atmmemopt.OptCategory.ofModule("M5"));
     }
+
+    @Test
+    void memoryPressureGuardRespectsThresholdAndCooldown() {
+        java.util.concurrent.atomic.AtomicInteger purges = new java.util.concurrent.atomic.AtomicInteger();
+        com.atmmemopt.opt.memory.MemoryPressureGuard.resetForTest(purges::incrementAndGet, 88);
+        long t0 = 1_000_000_000L;
+        assertTrue(com.atmmemopt.opt.memory.MemoryPressureGuard.triggerPurgeIfCooledDown(t0));
+        assertEquals(1, purges.get());
+        // Within 60s cooldown -> suppressed
+        assertFalse(com.atmmemopt.opt.memory.MemoryPressureGuard.triggerPurgeIfCooledDown(t0 + 10_000_000_000L));
+        assertEquals(1, purges.get());
+        // After 60s cooldown -> allowed again
+        assertTrue(com.atmmemopt.opt.memory.MemoryPressureGuard.triggerPurgeIfCooledDown(t0 + 61_000_000_000L));
+        assertEquals(2, purges.get());
+        // Disabled (threshold 0) -> suppressed
+        com.atmmemopt.opt.memory.MemoryPressureGuard.resetForTest(purges::incrementAndGet, 0);
+        assertFalse(com.atmmemopt.opt.memory.MemoryPressureGuard.triggerPurgeIfCooledDown(t0 + 200_000_000_000L));
+        assertEquals(2, purges.get());
+        assertTrue(com.atmmemopt.opt.concurrent.AtmMemOptWorkers.workerCount() >= 2);
+    }
 }

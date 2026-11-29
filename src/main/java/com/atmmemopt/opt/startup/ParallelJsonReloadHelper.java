@@ -1,6 +1,7 @@
 package com.atmmemopt.opt.startup;
 
 import com.atmmemopt.config.AtmMemOptConfig;
+import com.atmmemopt.opt.concurrent.AtmMemOptWorkers;
 import com.google.gson.Gson;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParseException;
@@ -21,10 +22,6 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
-import java.util.concurrent.LinkedBlockingQueue;
-import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.LongAdder;
 
 /**
@@ -35,14 +32,12 @@ import java.util.concurrent.atomic.LongAdder;
  * Guarantees:
  * - Deterministic insertion order into the target map matching vanilla's {@code listMatchingResources} order.
  * - Exact vanilla duplicate-ID exception and {@code Couldn't parse data file} error logging.
- * - Shared lazy daemon pool sized to {@code clamp(cores - 1, 2, 8)} with 5s idle core-thread
- *   timeout (zero idle threads/RAM during gameplay); any interruption falls back sequentially.
+ * - Uses the shared self-expiring daemon pool {@link AtmMemOptWorkers} (zero idle threads/RAM
+ *   during gameplay); any interruption falls back sequentially.
  */
 public final class ParallelJsonReloadHelper {
     private static final Logger LOGGER = LoggerFactory.getLogger("AtmMemOptParallelJson");
-    private static final AtomicInteger THREAD_SEQ = new AtomicInteger(1);
 
-    private static volatile ThreadPoolExecutor sharedPool;
     private static volatile boolean enabled = true;
     private static volatile int minFiles = 256;
 
@@ -51,34 +46,6 @@ public final class ParallelJsonReloadHelper {
     private static final LongAdder FALLBACKS = new LongAdder();
 
     private ParallelJsonReloadHelper() {
-    }
-
-    private static ExecutorService getOrCreatePool() {
-        ThreadPoolExecutor pool = sharedPool;
-        if (pool != null && !pool.isShutdown()) {
-            return pool;
-        }
-        synchronized (ParallelJsonReloadHelper.class) {
-            pool = sharedPool;
-            if (pool == null || pool.isShutdown()) {
-                int workers = workerCount();
-                pool = new ThreadPoolExecutor(
-                        workers,
-                        workers,
-                        5L,
-                        TimeUnit.SECONDS,
-                        new LinkedBlockingQueue<>(),
-                        r -> {
-                            Thread t = new Thread(r, "AtmMemOpt-JsonReload-" + THREAD_SEQ.getAndIncrement());
-                            t.setDaemon(true);
-                            return t;
-                        }
-                );
-                pool.allowCoreThreadTimeOut(true);
-                sharedPool = pool;
-            }
-            return pool;
-        }
     }
 
     public static void refreshConfig() {
@@ -102,13 +69,12 @@ public final class ParallelJsonReloadHelper {
     }
 
     public static int workerCount() {
-        int cores = Runtime.getRuntime().availableProcessors();
-        return Math.max(2, Math.min(8, cores - 1));
+        return AtmMemOptWorkers.workerCount();
     }
 
     /**
-     * Pure helper for unit tests and production: executes parsing tasks in parallel on a
-     * bounded self-expiring daemon pool and returns results in the exact input order.
+     * Pure helper for unit tests and production: executes parsing tasks in parallel on the
+     * shared self-expiring daemon pool and returns results in the exact input order.
      */
     public static <T> List<ParseOutcome<T>> parseAllParallel(List<Callable<T>> tasks) {
         int n = tasks.size();
@@ -116,7 +82,7 @@ public final class ParallelJsonReloadHelper {
         if (n == 0) {
             return outcomes;
         }
-        ExecutorService pool = getOrCreatePool();
+        ExecutorService pool = AtmMemOptWorkers.getPool();
         List<Future<ParseOutcome<T>>> futures = new ArrayList<>(n);
         for (Callable<T> task : tasks) {
             futures.add(pool.submit(() -> {

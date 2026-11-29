@@ -87,6 +87,9 @@ public class AtmMemOpt {
         AetherOptHelper.refreshConfig();
         RegionCompressionOptHelper.applyConfiguredMode();
 
+        // Event-driven JVM low-memory guard: auto-purges bounded caches under high heap pressure.
+        com.atmmemopt.opt.memory.MemoryPressureGuard.install(AtmMemOpt::purgeBoundedCachesOnMemoryPressure);
+
         modEventBus.addListener((ModConfigEvent.Loading event) -> refreshCachedConfig(event.getConfig()));
         modEventBus.addListener((ModConfigEvent.Reloading event) -> refreshCachedConfig(event.getConfig()));
 
@@ -147,10 +150,35 @@ public class AtmMemOpt {
         }
     }
 
+    private static void purgeBoundedCachesOnMemoryPressure() {
+        ItemEnchantmentsOptHelper.clearCache();
+        VoxelShapeOptHelper.clearWeakCaches();
+        DataComponentPatchOptHelper.clearCache();
+        ResourceLocationOptHelper.clearWeakCache();
+        ClimateParameterOptHelper.clearCache();
+        TagEntryOptHelper.clearCache();
+        StyleOptHelper.clearCache();
+        LiteralContentsOptHelper.clearCache();
+        NbtInternOptHelper.clearCache();
+        if (ModList.get().isLoaded("irons_spellbooks")) {
+            IronsCacheBridge.clearWeakCache();
+        }
+        if (FMLEnvironment.dist == Dist.CLIENT) {
+            BakedQuadOptHelper.clearCache();
+            ModelVertexOptHelper.clearCache();
+            JeiTypedItemStackOptHelper.clearCache();
+            JeiFuelRecipeCacheHelper.clearCache();
+            if (ModList.get().isLoaded("jei")) {
+                JeiUidMemoBridge.clearCache();
+            }
+        }
+    }
+
     private static void refreshCachedConfig(ModConfig config) {
         if (config.getSpec() != AtmMemOptConfig.SPEC) {
             return;
         }
+        com.atmmemopt.opt.memory.MemoryPressureGuard.refreshConfig();
         ItemEnchantmentsOptHelper.refreshConfig();
         VoxelShapeOptHelper.refreshConfig();
         DataComponentPatchOptHelper.refreshConfig();

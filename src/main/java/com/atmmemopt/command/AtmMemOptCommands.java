@@ -110,12 +110,13 @@ public final class AtmMemOptCommands {
                 + NbtInternOptHelper.getKeyHits() + NbtInternOptHelper.getStringTagHits()
                 + LiteralContentsOptHelper.getHits();
         sendAndLog(source, logBuf, Component.literal(String.format(
-                "[RAM]  %s (%d active) | dedupHits=%d, mipFreed=%s, quadSaved=%s",
+                "[RAM]  %s (%d active) | dedupHits=%d, mipFreed=%s, quadSaved=%s, autoPurges=%d",
                 AtmMemOptConfig.ENABLE_RAM_OPTIMIZATIONS.get() ? "ON" : "OFF",
                 com.atmmemopt.mixin.AtmMemOptMixinPlugin.getAppliedCount(com.atmmemopt.OptCategory.RAM),
                 ramHits,
                 fmtMB(SpriteMipmapReleaseHelper.getEstimatedBytesFreed()),
-                fmtMB(BakedQuadOptHelper.getEstimatedBytesSaved())
+                fmtMB(BakedQuadOptHelper.getEstimatedBytesSaved()),
+                com.atmmemopt.opt.memory.MemoryPressureGuard.getAutoPurges()
         )).withStyle(ChatFormatting.GREEN));
 
         long gpuSaved = BerCullingHelper.getCulledCount()
