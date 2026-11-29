@@ -47,6 +47,10 @@ public class EntityRenderDispatcherMixin {
             float size,
             CallbackInfo ci
     ) {
+        if (EntityCullingHelper.shouldSkipAllBlobShadows()) {
+            ci.cancel();
+            return;
+        }
         Minecraft mc = Minecraft.getInstance();
         // Headless/unit environments and teardown can leave these absent.
         if (mc == null || mc.gameRenderer == null) {

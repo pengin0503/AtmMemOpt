@@ -167,6 +167,16 @@ public final class EntityCullingHelper {
         return true;
     }
 
+    /** Fast check when Iris shaders are active: avoids Minecraft/Camera lookup per entity. */
+    public static boolean shouldSkipAllBlobShadows() {
+        ensureConfigLoaded();
+        if (cachedIrisBlobShadowSkip && IrisShadowStateBridge.isShaderPackInUse()) {
+            BLOB_SHADOWS_CULLED.increment();
+            return true;
+        }
+        return false;
+    }
+
     /**
      * Skips vanilla EntityRenderDispatcher#renderShadow (3x3 block shape lookups + quad emission)
      * for distant entities and tiny drops, saving both Render-thread CPU and GPU bandwidth.

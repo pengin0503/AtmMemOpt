@@ -85,7 +85,6 @@ public final class NbtInternOptHelper {
         if (cap <= 0) {
             return tag;
         }
-        drainTagQueue();
         WeakTagRef existingRef = STRING_TAG_CACHE.get(value);
         if (existingRef != null) {
             StringTag cached = existingRef.get();
@@ -97,6 +96,7 @@ public final class NbtInternOptHelper {
             }
             STRING_TAG_CACHE.remove(value, existingRef);
         }
+        drainTagQueue();
         if (STRING_TAG_CACHE.size() >= cap) {
             return tag;
         }

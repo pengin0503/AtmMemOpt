@@ -55,7 +55,6 @@ public final class LiteralContentsOptHelper {
         if (cap <= 0) {
             return contents;
         }
-        drainQueue();
         WeakLiteralRef existingRef = CACHE.get(text);
         if (existingRef != null) {
             PlainTextContents cached = existingRef.get();
@@ -67,6 +66,7 @@ public final class LiteralContentsOptHelper {
             }
             CACHE.remove(text, existingRef);
         }
+        drainQueue();
         if (CACHE.size() >= cap) {
             return contents;
         }

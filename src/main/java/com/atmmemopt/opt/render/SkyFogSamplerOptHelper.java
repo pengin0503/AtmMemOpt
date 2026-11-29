@@ -54,11 +54,10 @@ public final class SkyFogSamplerOptHelper {
         fogLevelId = 0;
     }
 
-    public static Vec3 getOrComputeSky(int levelIdentity, Vec3 scaledPos, Supplier<Vec3> compute) {
+    public static Vec3 tryGetSky(int levelIdentity, Vec3 scaledPos) {
         if (!enabled || scaledPos == null) {
-            return compute.get();
+            return null;
         }
-        // scaledPos is already pos * 0.25; multiplying by 16 quantizes to 0.25 blocks.
         int qx = (int) Math.floor(scaledPos.x * 16.0D);
         int qy = (int) Math.floor(scaledPos.y * 16.0D);
         int qz = (int) Math.floor(scaledPos.z * 16.0D);
@@ -69,24 +68,28 @@ public final class SkyFogSamplerOptHelper {
             SKY_HITS.increment();
             return cached;
         }
-        Vec3 result = compute.get();
-        skyLevelId = levelIdentity;
-        skyQx = qx;
-        skyQy = qy;
-        skyQz = qz;
-        skyCached = result;
-        MISSES.increment();
+        return null;
+    }
+
+    public static Vec3 storeSky(int levelIdentity, Vec3 scaledPos, Vec3 result) {
+        if (enabled && scaledPos != null && result != null) {
+            skyLevelId = levelIdentity;
+            skyQx = (int) Math.floor(scaledPos.x * 16.0D);
+            skyQy = (int) Math.floor(scaledPos.y * 16.0D);
+            skyQz = (int) Math.floor(scaledPos.z * 16.0D);
+            skyCached = result;
+            MISSES.increment();
+        }
         return result;
     }
 
-    public static Vec3 getOrComputeFog(int levelIdentity, Vec3 scaledPos, float timeOfDay, Supplier<Vec3> compute) {
+    public static Vec3 tryGetFog(int levelIdentity, Vec3 scaledPos, float timeOfDay) {
         if (!enabled || scaledPos == null) {
-            return compute.get();
+            return null;
         }
         int qx = (int) Math.floor(scaledPos.x * 16.0D);
         int qy = (int) Math.floor(scaledPos.y * 16.0D);
         int qz = (int) Math.floor(scaledPos.z * 16.0D);
-        // 1024 buckets over a full day (~23 ticks per bucket, smooth transitions).
         int timeBucket = Math.round(timeOfDay * 1024.0F);
         Vec3 cached = fogCached;
         if (cached != null
@@ -96,15 +99,30 @@ public final class SkyFogSamplerOptHelper {
             FOG_HITS.increment();
             return cached;
         }
-        Vec3 result = compute.get();
-        fogLevelId = levelIdentity;
-        fogQx = qx;
-        fogQy = qy;
-        fogQz = qz;
-        fogTimeBucket = timeBucket;
-        fogCached = result;
-        MISSES.increment();
+        return null;
+    }
+
+    public static Vec3 storeFog(int levelIdentity, Vec3 scaledPos, float timeOfDay, Vec3 result) {
+        if (enabled && scaledPos != null && result != null) {
+            fogLevelId = levelIdentity;
+            fogQx = (int) Math.floor(scaledPos.x * 16.0D);
+            fogQy = (int) Math.floor(scaledPos.y * 16.0D);
+            fogQz = (int) Math.floor(scaledPos.z * 16.0D);
+            fogTimeBucket = Math.round(timeOfDay * 1024.0F);
+            fogCached = result;
+            MISSES.increment();
+        }
         return result;
+    }
+
+    public static Vec3 getOrComputeSky(int levelIdentity, Vec3 scaledPos, Supplier<Vec3> compute) {
+        Vec3 cached = tryGetSky(levelIdentity, scaledPos);
+        return cached != null ? cached : storeSky(levelIdentity, scaledPos, compute.get());
+    }
+
+    public static Vec3 getOrComputeFog(int levelIdentity, Vec3 scaledPos, float timeOfDay, Supplier<Vec3> compute) {
+        Vec3 cached = tryGetFog(levelIdentity, scaledPos, timeOfDay);
+        return cached != null ? cached : storeFog(levelIdentity, scaledPos, timeOfDay, compute.get());
     }
 
     public static long getSkyHits() {

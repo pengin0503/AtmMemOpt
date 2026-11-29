@@ -39,11 +39,12 @@ public class FogRendererOptMixin {
         if (level == null) {
             return original.call(pos, fetcher);
         }
-        return SkyFogSamplerOptHelper.getOrComputeFog(
-                System.identityHashCode(level),
-                pos,
-                level.getTimeOfDay(partialTicks),
-                () -> original.call(pos, fetcher)
-        );
+        int levelId = System.identityHashCode(level);
+        float timeOfDay = level.getTimeOfDay(partialTicks);
+        Vec3 cached = SkyFogSamplerOptHelper.tryGetFog(levelId, pos, timeOfDay);
+        if (cached != null) {
+            return cached;
+        }
+        return SkyFogSamplerOptHelper.storeFog(levelId, pos, timeOfDay, original.call(pos, fetcher));
     }
 }
