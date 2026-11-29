@@ -421,20 +421,23 @@ public final class AtmMemOptServerCommands {
     }
 
     public static void appendCpuLoadIoDiagSummary(CommandSourceStack source, StringBuilder logBuf) {
+        long biomeHits = com.atmmemopt.opt.tick.BiomeLookupOptHelper.getHits();
         long cpuSaved = MobAiThrottleHelper.getThrottledTicks()
                 + EntityPushThrottleHelper.getSkippedTicks()
                 + HopperOptHelper.getEntityScansSkipped()
                 + EntityMergeOptHelper.getItemScansExpanded()
-                + EntityMergeOptHelper.getXpScansExpanded();
+                + EntityMergeOptHelper.getXpScansExpanded()
+                + biomeHits;
         sendAndLog(source, logBuf, Component.literal(String.format(
-                "[CPU]  %s (%d active) | tickOpsSaved=%d (mobAi=%d, push=%d, hopper=%d, merge=%d)",
+                "[CPU]  %s (%d active) | opsSaved=%d (mobAi=%d, push=%d, hopper=%d, merge=%d, biomeCache=%d)",
                 AtmMemOptConfig.ENABLE_CPU_OPTIMIZATIONS.get() ? "ON" : "OFF",
                 AtmMemOptMixinPlugin.getAppliedCount(com.atmmemopt.OptCategory.CPU),
                 cpuSaved,
                 MobAiThrottleHelper.getThrottledTicks(),
                 EntityPushThrottleHelper.getSkippedTicks(),
                 HopperOptHelper.getEntityScansSkipped(),
-                EntityMergeOptHelper.getItemScansExpanded() + EntityMergeOptHelper.getXpScansExpanded()
+                EntityMergeOptHelper.getItemScansExpanded() + EntityMergeOptHelper.getXpScansExpanded(),
+                biomeHits
         )).withStyle(ChatFormatting.GREEN));
 
         sendAndLog(source, logBuf, Component.literal(String.format(

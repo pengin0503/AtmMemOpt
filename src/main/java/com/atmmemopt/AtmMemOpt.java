@@ -132,6 +132,7 @@ public class AtmMemOpt {
         StyleOptHelper.clearCache();
         LiteralContentsOptHelper.clearCache();
         NbtInternOptHelper.clearCache();
+        com.atmmemopt.opt.tick.BiomeLookupOptHelper.invalidateAll();
         RecipeMemoizationHelper.clearCache();
         RecipeParallelDecodeHelper.resetDiag();
         if (FMLEnvironment.dist == Dist.CLIENT) {

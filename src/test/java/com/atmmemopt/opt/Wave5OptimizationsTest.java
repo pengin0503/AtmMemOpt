@@ -224,4 +224,19 @@ class Wave5OptimizationsTest {
         assertEquals(2, purges.get());
         assertTrue(com.atmmemopt.opt.concurrent.AtmMemOptWorkers.workerCount() >= 2);
     }
+
+    @Test
+    void m45BiomeLookupCacheExactAndInvalidates() {
+        com.atmmemopt.opt.tick.BiomeLookupOptHelper.invalidateAll();
+        net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome> dummy = net.minecraft.core.Holder.direct(null);
+        assertNull(com.atmmemopt.opt.tick.BiomeLookupOptHelper.tryGet(1, 42L, 10, 64, -20));
+        com.atmmemopt.opt.tick.BiomeLookupOptHelper.store(1, 42L, 10, 64, -20, dummy);
+        assertSame(dummy, com.atmmemopt.opt.tick.BiomeLookupOptHelper.tryGet(1, 42L, 10, 64, -20));
+        // Different seed or coordinate must miss
+        assertNull(com.atmmemopt.opt.tick.BiomeLookupOptHelper.tryGet(1, 99L, 10, 64, -20));
+        assertNull(com.atmmemopt.opt.tick.BiomeLookupOptHelper.tryGet(1, 42L, 11, 64, -20));
+        // Global O(1) invalidation clears cache
+        com.atmmemopt.opt.tick.BiomeLookupOptHelper.invalidateAll();
+        assertNull(com.atmmemopt.opt.tick.BiomeLookupOptHelper.tryGet(1, 42L, 10, 64, -20));
+    }
 }

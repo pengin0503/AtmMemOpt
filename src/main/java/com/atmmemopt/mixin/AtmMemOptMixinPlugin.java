@@ -216,6 +216,11 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
             return recordAndReturn("M41", AtmMemOptConfig.getEarlyBoolean("enableEntityPushThrottling", true));
         }
 
+        // Module 45 ([CPU]): Exact 16-entry ThreadLocal BiomeManager#getBiome cache
+        if (relative.equals("tick.BiomeManagerCacheMixin")) {
+            return recordAndReturn("M45", AtmMemOptConfig.getEarlyBoolean("enableBiomeLookupCache", true));
+        }
+
         // Module 40c (RAM): PlainTextContents.LiteralContents interning (must precede text.* M22 branch)
         if (relative.equals("text.PlainTextContentsInternMixin")) {
             return recordAndReturn("M40c", AtmMemOptConfig.getEarlyBoolean("enableLiteralContentsInternOpt", true));

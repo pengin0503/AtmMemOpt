@@ -76,6 +76,7 @@
     "tick.ExperienceOrbMergeMixin",
     "tick.HopperOptMixin",
     "tick.EntityPushThrottleMixin",
+    "tick.BiomeManagerCacheMixin",
     "recipe.RecipeManagerAccessor",
     "recipe.RecipeManagerMixin",
     "text.StyleAccessor",
