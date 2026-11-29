@@ -22,6 +22,7 @@ import com.atmmemopt.opt.render.UnfocusedFpsLimitHelper;
 import com.atmmemopt.opt.resloc.ResourceLocationOptHelper;
 import com.atmmemopt.opt.shapes.VoxelShapeOptHelper;
 import com.atmmemopt.opt.startup.JeiFilterOptHelper;
+import com.atmmemopt.opt.startup.RecipeMemoizationHelper;
 import com.atmmemopt.opt.startup.RecipeParallelDecodeHelper;
 import com.atmmemopt.opt.startup.ReloadProfiler;
 import com.atmmemopt.opt.tags.TagEntryOptHelper;
@@ -216,6 +217,14 @@ public final class AtmMemOptCommands {
                 JeiTypedItemStackOptHelper.getEvictions()
         )).withStyle(ChatFormatting.GREEN));
 
+        boolean m35Cfg = AtmMemOptConfig.ENABLE_RECIPE_MEMOIZATION.get();
+        sendAndLog(source, logBuf, Component.literal(String.format(
+                "%s (%s) | recipeFp=%s (compare ON vs OFF: must match)",
+                RecipeMemoizationHelper.status(),
+                AtmMemOptServerCommands.formatModuleState("M35", m35Cfg),
+                RecipeMemoizationHelper.getFingerprint()
+        )).withStyle(ChatFormatting.GREEN));
+
         if (ModList.get().isLoaded("jei")) {
             boolean m33Cfg = AtmMemOptConfig.ENABLE_JEI_UID_MEMOIZATION.get();
             sendAndLog(source, logBuf, Component.literal(String.format(
@@ -335,14 +344,16 @@ public final class AtmMemOptCommands {
         // M32/M34: diagnostic snapshots only; the learned blocklists are safety state
         // and are preserved on purpose.
         RecipeParallelDecodeHelper.resetDiag();
+        int m35Cleared = RecipeMemoizationHelper.clearCache();
+        RecipeMemoizationHelper.resetDiag();
         if (ModList.get().isLoaded("jei")) {
             JeiParallelBridge.resetDiag();
         }
 
         Component msg = Component.literal(String.format(
-                "[AtmMemOpt] Purged caches: M3=%d, M4=%d, M6=%d, M7=%d, M10=%d, M12=%d, M13=%d, M15=%d, M16=%d, M22=%d, M27=%d, M28=%d, M33=%d",
+                "[AtmMemOpt] Purged caches: M3=%d, M4=%d, M6=%d, M7=%d, M10=%d, M12=%d, M13=%d, M15=%d, M16=%d, M22=%d, M27=%d, M28=%d, M33=%d, M35=%d",
                 m3Cleared, m4Cleared, m6Cleared, m7Cleared, m10Cleared, m12Cleared, m13Cleared, m15Cleared, m16Cleared,
-                m22Cleared, m27Cleared, m28Cleared, m33Cleared
+                m22Cleared, m27Cleared, m28Cleared, m33Cleared, m35Cleared
         )).withStyle(ChatFormatting.GREEN);
         source.sendSuccess(() -> msg, false);
         AtmMemOpt.LOGGER.info("{}", msg.getString());
