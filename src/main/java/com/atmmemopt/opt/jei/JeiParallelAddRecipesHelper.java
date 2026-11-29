@@ -22,7 +22,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
-import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.LongAdder;
 
 /**
@@ -46,6 +46,14 @@ public final class JeiParallelAddRecipesHelper {
     private static final int MAX_REPORTED_CATEGORIES = 64;
 
     private static volatile Set<String> allowed = JeiParallelCategoryPolicy.parseNamespaces(DEFAULT_ALLOWLIST);
+
+    /**
+     * One pool for the whole JEI registration window, created on first use and closed by
+     * {@link #endRegistration()} (invoked from the same JeiStarter.inject lifecycle as M33).
+     * A per-category pool was created/shutdown hundreds of times during registration.
+     */
+    private static volatile ExecutorService pool;
+    private static final AtomicInteger POOL_THREAD_SEQ = new AtomicInteger();
 
     /** Safety state: never cleared by purge/reset - an unsafe category stays sequential. */
     private static final Set<String> BLOCKED = ConcurrentHashMap.newKeySet();
@@ -72,6 +80,31 @@ public final class JeiParallelAddRecipesHelper {
     private static volatile int[] lastCounts = new int[0];
 
     private JeiParallelAddRecipesHelper() {
+    }
+
+    /** Lazily creates the bounded daemon pool used by all categories in one registration. */
+    private static synchronized ExecutorService pool() {
+        ExecutorService current = pool;
+        if (current == null || current.isShutdown()) {
+            int threads = Math.max(1, Math.min(Runtime.getRuntime().availableProcessors(), MAX_THREADS));
+            current = Executors.newFixedThreadPool(threads, runnable -> {
+                Thread thread = new Thread(runnable,
+                        "atmmemopt-jei-addrecipes-" + POOL_THREAD_SEQ.incrementAndGet());
+                thread.setDaemon(true);
+                return thread;
+            });
+            pool = current;
+        }
+        return current;
+    }
+
+    /** Closes the registration-scoped pool; safe to call more than once. */
+    public static synchronized void endRegistration() {
+        ExecutorService current = pool;
+        pool = null;
+        if (current != null) {
+            current.shutdownNow();
+        }
     }
 
     /** Applies the allowlist on config load/reload; an empty value disables the parallel path. */
@@ -104,39 +137,30 @@ public final class JeiParallelAddRecipesHelper {
         int fails = 0;
         int skips = 0;
         if (!recipes.isEmpty()) {
-            int threads = Math.max(1, Math.min(Runtime.getRuntime().availableProcessors(), MAX_THREADS));
-            ThreadFactory factory = runnable -> {
-                Thread thread = new Thread(runnable, "atmmemopt-jei-addrecipes");
-                thread.setDaemon(true);
-                return thread;
-            };
-            ExecutorService pool = Executors.newFixedThreadPool(threads, factory);
-            try {
-                List<Future<Precomputed>> futures = new ArrayList<>(recipes.size());
-                for (Object recipe : recipes) {
-                    futures.add(pool.submit(() -> computeOne(recipe, category, hiddenRecipes, ingredientManager, roles)));
+            // Shared across categories: do NOT shut down here - endRegistration() owns the pool.
+            ExecutorService executor = pool();
+            List<Future<Precomputed>> futures = new ArrayList<>(recipes.size());
+            for (Object recipe : recipes) {
+                futures.add(executor.submit(() -> computeOne(recipe, category, hiddenRecipes, ingredientManager, roles)));
+            }
+            for (Future<Precomputed> future : futures) {
+                Precomputed result;
+                try {
+                    result = future.get();
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    result = Precomputed.failed(interrupted);
+                } catch (ExecutionException failed) {
+                    result = Precomputed.failed(failed.getCause() == null ? failed : failed.getCause());
                 }
-                for (Future<Precomputed> future : futures) {
-                    Precomputed result;
-                    try {
-                        result = future.get();
-                    } catch (InterruptedException interrupted) {
-                        Thread.currentThread().interrupt();
-                        result = Precomputed.failed(interrupted);
-                    } catch (ExecutionException failed) {
-                        result = Precomputed.failed(failed.getCause() == null ? failed : failed.getCause());
-                    }
-                    results.add(result);
-                    if (result.failure != null) {
-                        fails++;
-                    } else if (result.skipped) {
-                        skips++;
-                    } else {
-                        PRECOMPUTED.increment();
-                    }
+                results.add(result);
+                if (result.failure != null) {
+                    fails++;
+                } else if (result.skipped) {
+                    skips++;
+                } else {
+                    PRECOMPUTED.increment();
                 }
-            } finally {
-                pool.shutdownNow();
             }
         }
         SKIPPED.add(skips);

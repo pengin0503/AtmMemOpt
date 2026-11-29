@@ -23,6 +23,7 @@
     "jei.JeiFuelRecipeCacheMixin",
     "jei.JeiItemStackUidCacheMixin",
     "jei.JeiRegistrationWindowMixin",
+    "jei.JeiStartObserverWindowMixin",
     "jei.JeiAddRecipesParallelMixin",
     "jei.JeiRecipeMapUidOverrideMixin"
   ],
