@@ -25,8 +25,9 @@ import java.util.concurrent.atomic.AtomicLong;
  *
  * Safety net:
  * - any exception from a worker is caught per recipe and retried sequentially on the caller;
- * - the serializer type that failed in parallel is learned into a per-JVM in-memory blocklist
- *   (in addition to the configured {@code parallelRecipeDecodeBlocklist});
+ * - the serializer type is learned into a per-JVM in-memory blocklist (in addition to the
+ *   configured {@code parallelRecipeDecodeBlocklist}) only when that retry succeeds: a retry
+ *   that fails too is a deterministic decode error, not evidence of thread-unsafety;
  * - fatal JVM errors (OOM / ThreadDeath / LinkageError) are never retried or learned;
  * - small recipe sets skip the pool entirely and use the exact vanilla path.
  */
@@ -195,27 +196,36 @@ public final class RecipeParallelDecodeHelper {
                     // Fatal JVM errors and caller interruption are not serializer failures.
                     attempts.add(new Attempt<>(null, error, true, false));
                 } else {
-                    // Worker failure: learn the serializer type, then retry on this thread.
-                    String learned = learnBlocklistedType(inputs.get(i).serializerType);
-                    if (learned != null) {
-                        // learnBlocklistedType only returns a non-null value for a new entry.
-                        com.atmmemopt.AtmMemOpt.LOGGER.warn(
-                                "[AtmMemOpt] Recipe serializer '{}' failed during parallel decoding; "
-                                        + "added it to the learned blocklist and will decode this type "
-                                        + "sequentially from now on.", learned);
-                        // Newly learned type: also pull any not-yet-started tasks of the same
-                        // type back to this thread for the rest of this apply.
-                        for (int j = i + 1; j < inputs.size(); j++) {
-                            Future<T> pending = futures.get(j);
-                            if (pending != null && !pending.isDone()
-                                    && RecipeParallelDecodePolicy.isBlocklisted(inputs.get(j).serializerType,
-                                            Collections.emptySet(), LEARNED_BLOCKLIST)) {
-                                pending.cancel(true);
-                                futures.set(j, null);
+                    // Worker failure: retry on this thread FIRST. A broken recipe (old JSON
+                    // format, missing mod reference, typo) fails the same way sequentially;
+                    // blocklisting its type would poison every other recipe of that type for
+                    // the whole JVM. Only a retry that succeeds proves a parallel-only
+                    // (thread-safety) failure worth learning and cancelling pending work for.
+                    Attempt<T> retry = runSequentially(inputs.get(i), true);
+                    if (retry.error == null) {
+                        String learned = learnBlocklistedType(inputs.get(i).serializerType);
+                        if (learned != null) {
+                            // learnBlocklistedType only returns a non-null value for a new entry.
+                            com.atmmemopt.AtmMemOpt.LOGGER.warn(
+                                    "[AtmMemOpt] Recipe serializer '{}' failed during parallel decoding; "
+                                            + "added it to the learned blocklist and will decode this type "
+                                            + "sequentially from now on.", learned);
+                            // Newly learned type: also pull any not-yet-started tasks of the same
+                            // type back to this thread for the rest of this apply.
+                            for (int j = i + 1; j < inputs.size(); j++) {
+                                Future<T> pending = futures.get(j);
+                                if (pending != null && !pending.isDone()
+                                        && RecipeParallelDecodePolicy.isBlocklisted(inputs.get(j).serializerType,
+                                                Collections.emptySet(), LEARNED_BLOCKLIST)) {
+                                    pending.cancel(true);
+                                    futures.set(j, null);
+                                }
                             }
                         }
                     }
-                    attempts.add(runSequentially(inputs.get(i), true));
+                    // Both failed: pass the sequential error through unchanged so the mixin's
+                    // vanilla-identical handling reports it, without learning the type.
+                    attempts.add(retry);
                 }
             }
         } finally {
