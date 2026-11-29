@@ -164,9 +164,14 @@ public final class SpellContainerOptHelper {
         return internSpellSlot(slot.spellData(), slot.index());
     }
 
+    /**
+     * Returns a caller-owned empty slot array. M-02: the intern cache keeps the shared
+     * canonical array, but every caller gets a copy, so a write through this public API
+     * cannot poison another container or cache entry (empty arrays are tiny; clone is cheap).
+     */
     public static SpellSlot[] getEmptySlotArray(int length) {
         if (length <= 0) {
-            return EMPTY_SLOTS;
+            return EMPTY_SLOTS.clone();
         }
         // Oversized requests are served uncached at their full size, never shrunk:
         // callers declare a SpellContainer with maxSpells = length, so returning a
@@ -177,14 +182,21 @@ public final class SpellContainerOptHelper {
         }
         SpellSlot[] cached = EMPTY_SLOT_ARRAYS.get(length);
         if (cached != null) {
-            return cached;
+            return cached.clone();
         }
         if (EMPTY_SLOT_ARRAYS.size() >= getMaxEmptySlotLength()) {
             return new SpellSlot[length];
         }
-        return EMPTY_SLOT_ARRAYS.computeIfAbsent(length, SpellSlot[]::new);
+        return EMPTY_SLOT_ARRAYS.computeIfAbsent(length, SpellSlot[]::new).clone();
     }
 
+    /**
+     * M-02 audit note: the cached container keeps its own (already copied) slot array, and
+     * Iron's public API never exposes it for writing: {@code getAllSpells()} returns a fresh
+     * array of {@code maxSpells} entries, {@code getActiveSpells()} builds a fresh list and
+     * {@code mutableCopy()} copies the slots before any mutation. Only our own accessor
+     * (used internally to intern) can see the raw array, so the interned container stays shared.
+     */
     public static SpellContainer getEmptyContainer(int maxSpells, boolean spellWheel, boolean mustEquip, boolean improved) {
         EmptyContainerKey key = new EmptyContainerKey(maxSpells, spellWheel, mustEquip, improved);
         SpellContainer existing = EMPTY_CONTAINER_CACHE.get(key);
@@ -192,8 +204,8 @@ public final class SpellContainerOptHelper {
             CONTAINER_HITS.increment();
             return existing;
         }
-        SpellSlot[] sharedEmptySlots = getEmptySlotArray(maxSpells);
-        SpellContainer created = new SpellContainer(maxSpells, spellWheel, mustEquip, improved, sharedEmptySlots);
+        SpellSlot[] containerOwnedSlots = getEmptySlotArray(maxSpells);
+        SpellContainer created = new SpellContainer(maxSpells, spellWheel, mustEquip, improved, containerOwnedSlots);
         if (EMPTY_CONTAINER_CACHE.size() < getMaxStrongEntries()) {
             SpellContainer prev = EMPTY_CONTAINER_CACHE.putIfAbsent(key, created);
             if (prev != null) {

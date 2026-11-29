@@ -3,6 +3,7 @@ package com.atmmemopt.opt.tick;
 import net.minecraft.core.Holder;
 import net.minecraft.world.level.biome.Biome;
 
+import java.lang.ref.WeakReference;
 import java.util.concurrent.atomic.LongAdder;
 
 /**
@@ -54,7 +55,8 @@ public final class BiomeLookupOptHelper {
         }
         int idx = slotIndex(x, y, z);
         if (table.valid[idx]
-                && table.managers[idx] == manager
+                && table.managers[idx] != null
+                && table.managers[idx].get() == manager
                 && table.seeds[idx] == seed
                 && table.xs[idx] == x
                 && table.ys[idx] == y
@@ -79,7 +81,7 @@ public final class BiomeLookupOptHelper {
         }
         int idx = slotIndex(x, y, z);
         table.valid[idx] = true;
-        table.managers[idx] = manager;
+        table.managers[idx] = new WeakReference<>(manager);
         table.seeds[idx] = seed;
         table.xs[idx] = x;
         table.ys[idx] = y;
@@ -99,7 +101,10 @@ public final class BiomeLookupOptHelper {
     private static final class CacheTable {
         int generation;
         final boolean[] valid = new boolean[SLOTS];
-        final Object[] managers = new Object[SLOTS];
+        // Weak manager refs (Gemini triage): a discarded BiomeManager does not keep a
+        // world reachable through a thread-local cache; a cleared ref is just a miss.
+        @SuppressWarnings("unchecked")
+        final WeakReference<Object>[] managers = new WeakReference[SLOTS];
         final long[] seeds = new long[SLOTS];
         final int[] xs = new int[SLOTS];
         final int[] ys = new int[SLOTS];

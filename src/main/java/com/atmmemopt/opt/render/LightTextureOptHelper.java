@@ -2,6 +2,7 @@ package com.atmmemopt.opt.render;
 
 import com.atmmemopt.config.AtmMemOptConfig;
 
+import java.lang.ref.WeakReference;
 import java.util.concurrent.atomic.LongAdder;
 
 /**
@@ -24,9 +25,10 @@ public final class LightTextureOptHelper {
     private static final LongAdder UPDATES_EXECUTED = new LongAdder();
 
     // Render-thread-only state (LightTexture.updateLightTexture only runs on Render thread).
-    // The level reference itself is kept so a different ClientLevel can never hit this entry,
-    // even when System.identityHashCode collides with the previous level's value.
-    private static Object lastLevel = null;
+    // The level reference itself is compared by identity so a different ClientLevel can never
+    // hit this entry, even when System.identityHashCode collides. It is weak (Gemini triage):
+    // an abandoned ClientLevel is collectable and a cleared reference is simply a miss.
+    private static WeakReference<Object> lastLevel = new WeakReference<>(null);
     private static int lastStateHash = 0;
     private static boolean hasPrevious = false;
     private static int consecutiveSkips = 0;
@@ -52,7 +54,7 @@ public final class LightTextureOptHelper {
     public static void reset() {
         hasPrevious = false;
         consecutiveSkips = 0;
-        lastLevel = null;
+        lastLevel = new WeakReference<>(null);
         lastStateHash = 0;
     }
 
@@ -106,7 +108,7 @@ public final class LightTextureOptHelper {
         hash = 31 * hash + (forceBright ? 1 : 0);
 
         if (hasPrevious
-                && level == lastLevel
+                && level == lastLevel.get()
                 && hash == lastStateHash
                 && consecutiveSkips < MAX_CONSECUTIVE_SKIPS) {
             consecutiveSkips++;
@@ -114,7 +116,7 @@ public final class LightTextureOptHelper {
             return true;
         }
 
-        lastLevel = level;
+        lastLevel = new WeakReference<>(level);
         lastStateHash = hash;
         hasPrevious = true;
         consecutiveSkips = 0;

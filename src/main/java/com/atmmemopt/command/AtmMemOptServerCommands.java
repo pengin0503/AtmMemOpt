@@ -78,10 +78,17 @@ public final class AtmMemOptServerCommands {
 
     public static String formatModuleState(String moduleId, boolean configEnabled) {
         boolean applied = AtmMemOptMixinPlugin.isModuleApplied(moduleId);
+        String state;
         if (applied == configEnabled) {
-            return applied ? "ON" : "OFF";
+            state = applied ? "ON" : "OFF";
+        } else {
+            state = applied ? "ON (off on restart)" : "OFF (on on restart)";
         }
-        return applied ? "ON (off on restart)" : "OFF (on on restart)";
+        // M-06: append-only marker; existing ON/OFF strings stay byte-for-byte unchanged.
+        if (AtmMemOptMixinPlugin.isModuleDegraded(moduleId)) {
+            state = state + " (DEGRADED)";
+        }
+        return state;
     }
 
     public static void appendJvmMemorySummary(CommandSourceStack source, StringBuilder logBuf) {

@@ -3,6 +3,7 @@ package com.atmmemopt.opt.render;
 import com.atmmemopt.config.AtmMemOptConfig;
 import net.minecraft.world.phys.Vec3;
 
+import java.lang.ref.WeakReference;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.function.Supplier;
 
@@ -26,18 +27,20 @@ public final class SkyFogSamplerOptHelper {
     // One immutable 1-entry snapshot per cache, published through ONE volatile reference.
     // Readers therefore see either the complete old entry or the complete new one, never a
     // mix of coordinates from one store with a Vec3 from another. No locks on the hot path.
+    // The level is weakly held (Gemini triage): a discarded ClientLevel no longer keeps
+    // itself alive here; a cleared reference is simply a cache miss.
     private static volatile SkyEntry skyEntry;
     private static volatile FogEntry fogEntry;
 
     private static final class SkyEntry {
-        final Object level;
+        final WeakReference<Object> level;
         final int qx;
         final int qy;
         final int qz;
         final Vec3 result;
 
         SkyEntry(Object level, int qx, int qy, int qz, Vec3 result) {
-            this.level = level;
+            this.level = new WeakReference<>(level);
             this.qx = qx;
             this.qy = qy;
             this.qz = qz;
@@ -46,7 +49,7 @@ public final class SkyFogSamplerOptHelper {
     }
 
     private static final class FogEntry {
-        final Object level;
+        final WeakReference<Object> level;
         final int qx;
         final int qy;
         final int qz;
@@ -54,7 +57,7 @@ public final class SkyFogSamplerOptHelper {
         final Vec3 result;
 
         FogEntry(Object level, int qx, int qy, int qz, int timeBucket, Vec3 result) {
-            this.level = level;
+            this.level = new WeakReference<>(level);
             this.qx = qx;
             this.qy = qy;
             this.qz = qz;
@@ -91,7 +94,7 @@ public final class SkyFogSamplerOptHelper {
         int qz = (int) Math.floor(scaledPos.z * 16.0D);
         SkyEntry entry = skyEntry;
         if (entry != null
-                && level == entry.level
+                && level == entry.level.get()
                 && qx == entry.qx && qy == entry.qy && qz == entry.qz) {
             SKY_HITS.increment();
             return entry.result;
@@ -121,7 +124,7 @@ public final class SkyFogSamplerOptHelper {
         int timeBucket = Math.round(timeOfDay * 1024.0F);
         FogEntry entry = fogEntry;
         if (entry != null
-                && level == entry.level
+                && level == entry.level.get()
                 && qx == entry.qx && qy == entry.qy && qz == entry.qz
                 && timeBucket == entry.timeBucket) {
             FOG_HITS.increment();

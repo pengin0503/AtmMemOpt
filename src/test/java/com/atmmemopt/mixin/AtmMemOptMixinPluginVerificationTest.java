@@ -1,0 +1,118 @@
+package com.atmmemopt.mixin;
+
+import com.atmmemopt.command.AtmMemOptServerCommands;
+import org.junit.jupiter.api.Test;
+import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.MethodNode;
+
+import java.lang.reflect.Field;
+import java.util.List;
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** M-06: postApply verification of the scoped require=0 injector cluster. */
+class AtmMemOptMixinPluginVerificationTest {
+    private static final String APPLY_DESC =
+            "(Ljava/util/Map;Lnet/minecraft/server/packs/resources/ResourceManager;"
+                    + "Lnet/minecraft/util/profiling/ProfilerFiller;)V";
+    private static final String GET_BIOME_DESC = "(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/core/Holder;";
+
+    @SuppressWarnings("unchecked")
+    private static Set<String> moduleSet(String fieldName) throws Exception {
+        Field field = AtmMemOptMixinPlugin.class.getDeclaredField(fieldName);
+        field.setAccessible(true);
+        return (Set<String>) field.get(null);
+    }
+
+    private static ClassNode classWith(String... nameAndDesc) {
+        ClassNode node = new ClassNode();
+        for (int i = 0; i < nameAndDesc.length; i += 2) {
+            node.methods.add(new MethodNode(0, nameAndDesc[i], nameAndDesc[i + 1], null, null));
+        }
+        return node;
+    }
+
+    @Test
+    void missingTargetMethodsDegradeOnlyEnabledModules() throws Exception {
+        Set<String> applied = moduleSet("APPLIED_MODULES");
+        Set<String> degraded = moduleSet("DEGRADED_MODULES");
+        List<String> modules = List.of("M32", "M35", "M33", "M34", "M45", "M8a");
+        try {
+            applied.addAll(modules);
+            degraded.clear();
+            AtmMemOptMixinPlugin plugin = new AtmMemOptMixinPlugin();
+
+            plugin.postApply("net/minecraft/world/item/crafting/RecipeManager", new ClassNode(),
+                    "com.atmmemopt.mixin.recipe.RecipeManagerMixin", null);
+            plugin.postApply("mezz/jei/library/startup/JeiStarter", new ClassNode(),
+                    "com.atmmemopt.mixin.jei.JeiRegistrationWindowMixin", null);
+            plugin.postApply("net/minecraft/world/level/biome/BiomeManager", new ClassNode(),
+                    "com.atmmemopt.mixin.tick.BiomeManagerCacheMixin", null);
+
+            assertTrue(AtmMemOptMixinPlugin.isModuleDegraded("M32"));
+            assertTrue(AtmMemOptMixinPlugin.isModuleDegraded("M35"));
+            assertTrue(AtmMemOptMixinPlugin.isModuleDegraded("M33"));
+            assertTrue(AtmMemOptMixinPlugin.isModuleDegraded("M34"));
+            assertTrue(AtmMemOptMixinPlugin.isModuleDegraded("M45"));
+            assertFalse(AtmMemOptMixinPlugin.isModuleDegraded("M8a"), "unrelated module must stay unchanged");
+            assertEquals("ON (DEGRADED)", AtmMemOptServerCommands.formatModuleState("M45", true));
+        } finally {
+            applied.removeAll(modules);
+            degraded.clear();
+        }
+    }
+
+    @Test
+    void resolvedTargetMethodsDoNotDegrade() throws Exception {
+        Set<String> applied = moduleSet("APPLIED_MODULES");
+        Set<String> degraded = moduleSet("DEGRADED_MODULES");
+        List<String> modules = List.of("M32", "M35", "M33", "M34", "M45");
+        try {
+            applied.addAll(modules);
+            degraded.clear();
+            AtmMemOptMixinPlugin plugin = new AtmMemOptMixinPlugin();
+
+            plugin.postApply("net/minecraft/world/item/crafting/RecipeManager",
+                    classWith("apply", APPLY_DESC),
+                    "com.atmmemopt.mixin.recipe.RecipeManagerMixin", null);
+            plugin.postApply("mezz/jei/library/startup/JeiStarter",
+                    classWith("start", "()V", "stop", "()V"),
+                    "com.atmmemopt.mixin.jei.JeiRegistrationWindowMixin", null);
+            plugin.postApply("net/minecraft/world/level/biome/BiomeManager",
+                    classWith("getBiome", GET_BIOME_DESC),
+                    "com.atmmemopt.mixin.tick.BiomeManagerCacheMixin", null);
+
+            for (String module : modules) {
+                assertFalse(AtmMemOptMixinPlugin.isModuleDegraded(module), module + " should not degrade");
+            }
+            assertEquals("ON", AtmMemOptServerCommands.formatModuleState("M45", true));
+        } finally {
+            applied.removeAll(modules);
+            degraded.clear();
+        }
+    }
+
+    @Test
+    void degradedMarkerIsAppendedAndKeepsExistingFormats() throws Exception {
+        Set<String> applied = moduleSet("APPLIED_MODULES");
+        Set<String> degraded = moduleSet("DEGRADED_MODULES");
+        try {
+            degraded.clear();
+            applied.remove("M32");
+            assertEquals("OFF", AtmMemOptServerCommands.formatModuleState("M32", false));
+            applied.add("M32");
+            assertEquals("ON", AtmMemOptServerCommands.formatModuleState("M32", true));
+
+            degraded.add("M32");
+            assertEquals("ON (DEGRADED)", AtmMemOptServerCommands.formatModuleState("M32", true));
+            applied.remove("M32");
+            assertEquals("OFF (DEGRADED)", AtmMemOptServerCommands.formatModuleState("M32", false));
+        } finally {
+            applied.remove("M32");
+            degraded.clear();
+        }
+    }
+}
