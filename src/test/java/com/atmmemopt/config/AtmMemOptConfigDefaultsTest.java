@@ -3,18 +3,19 @@ package com.atmmemopt.config;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 /** Wave 9: locks the recommended default values of the four changed config keys. */
 class AtmMemOptConfigDefaultsTest {
 
     @Test
     void reloadProfilerDefaultOff() {
-        assertEquals(false, AtmMemOptConfig.ENABLE_RELOAD_PROFILER.getDefault());
+        assertFalse(AtmMemOptConfig.ENABLE_RELOAD_PROFILER.getDefault());
     }
 
     @Test
     void palettedContainerOptDefaultOff() {
-        assertEquals(false, AtmMemOptConfig.ENABLE_PALETTED_CONTAINER_OPT.getDefault());
+        assertFalse(AtmMemOptConfig.ENABLE_PALETTED_CONTAINER_OPT.getDefault());
     }
 
     @Test
