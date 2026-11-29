@@ -3,7 +3,12 @@ package com.atmmemopt.opt.model;
 import org.joml.Vector3f;
 import org.junit.jupiter.api.Test;
 
+import java.lang.ref.Reference;
+import java.lang.ref.ReferenceQueue;
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.concurrent.ConcurrentHashMap;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -26,6 +31,36 @@ class ModelVertexOptHelperTest {
 
         assertEquals(3, ModelVertexOptHelper.clearCache());
         assertEquals(0, ModelVertexOptHelper.getCacheSize());
+    }
+
+    @Test
+    void staleRefDrainKeepsLiveReplacementForSameBits() throws Exception {
+        ModelVertexOptHelper.clearCache();
+        Field cacheField = ModelVertexOptHelper.class.getDeclaredField("CACHE");
+        cacheField.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        ConcurrentHashMap<Object, Object> cache = (ConcurrentHashMap<Object, Object>) cacheField.get(null);
+        Constructor<?> ctor = Class.forName("com.atmmemopt.opt.model.ModelVertexOptHelper$WeakVec3fRef")
+                .getDeclaredConstructor(int.class, int.class, int.class, Vector3f.class, ReferenceQueue.class);
+        ctor.setAccessible(true);
+        Method drain = ModelVertexOptHelper.class.getDeclaredMethod("drainQueue");
+        drain.setAccessible(true);
+
+        int x = Float.floatToRawIntBits(1f), y = Float.floatToRawIntBits(2f), z = Float.floatToRawIntBits(3f);
+        Field queueField = ModelVertexOptHelper.class.getDeclaredField("QUEUE");
+        queueField.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        ReferenceQueue<Vector3f> queue = (ReferenceQueue<Vector3f>) queueField.get(null);
+        Object stale = ctor.newInstance(x, y, z, new Vector3f(1f, 2f, 3f), queue);
+        Object replacement = ctor.newInstance(x, y, z, new Vector3f(1f, 2f, 3f), queue);
+        cache.put(stale, stale);
+        cache.put(replacement, replacement); // equal key, new value
+        ((Reference<?>) stale).enqueue();
+
+        drain.invoke(null);
+        assertSame(replacement, cache.get(stale), "drain must not remove a live replacement ref");
+        assertEquals(1, cache.size());
+        ModelVertexOptHelper.clearCache();
     }
 
     @Test

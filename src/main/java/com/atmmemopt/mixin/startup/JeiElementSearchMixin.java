@@ -259,11 +259,12 @@ public abstract class JeiElementSearchMixin {
             require = 0
     )
     private void atmmemopt$clearDeferredOnSuccessfulRebuild(
+            ElementSearch instance,
             ElementSearchIndex index,
             Collection<IListElementInfo<?>> elements,
             Operation<Void> original
     ) {
-        original.call(index, elements);
+        original.call(instance, index, elements);
         if (index == ElementSearchIndex.TOOLTIPS) {
             synchronized (this) {
                 this.atmmemopt$deferredTooltipElements = null;

@@ -551,7 +551,7 @@ public final class AtmMemOptConfig {
      */
     public static String getEarlyString(String key, String defaultValue) {
         String raw = loadEarlyValues().get(key);
-        return raw == null ? defaultValue : raw.trim();
+        return raw == null ? defaultValue : EarlyConfigValueHelper.unquote(raw);
     }
 
     private static Map<String, String> loadEarlyValues() {

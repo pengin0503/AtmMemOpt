@@ -7,7 +7,12 @@ import net.minecraft.core.component.DataComponentType;
 import net.minecraft.world.item.Item;
 import org.junit.jupiter.api.Test;
 
+import java.lang.ref.Reference;
+import java.lang.ref.ReferenceQueue;
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.concurrent.ConcurrentHashMap;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -65,6 +70,38 @@ class JeiTypedItemStackOptHelperTest {
             loadedField.set(null, prevLoaded);
             JeiTypedItemStackOptHelper.clearCache();
         }
+    }
+
+    @Test
+    void stalePatchedRefDrainKeepsLiveReplacement() throws Exception {
+        JeiTypedItemStackOptHelper.clearCache();
+        Field cacheField = JeiTypedItemStackOptHelper.class.getDeclaredField("PATCHED_CACHE");
+        cacheField.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        ConcurrentHashMap<Object, Object> cache = (ConcurrentHashMap<Object, Object>) cacheField.get(null);
+        Constructor<?> ctor = Class.forName("com.atmmemopt.opt.jei.JeiTypedItemStackOptHelper$KeyedPatchedRef")
+                .getDeclaredConstructor(Holder.class, DataComponentPatch.class, Object.class, ReferenceQueue.class);
+        ctor.setAccessible(true);
+        Method drain = JeiTypedItemStackOptHelper.class.getDeclaredMethod("drainQueue");
+        drain.setAccessible(true);
+
+        Field queueField = JeiTypedItemStackOptHelper.class.getDeclaredField("QUEUE");
+        queueField.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        ReferenceQueue<Object> queue = (ReferenceQueue<Object>) queueField.get(null);
+        Holder<Item> holder = Holder.direct(null);
+        DataComponentType<Integer> type = DataComponentType.<Integer>builder().persistent(Codec.INT).build();
+        DataComponentPatch patch = DataComponentPatch.builder().set(type, 1).build();
+        Object stale = ctor.newInstance(holder, patch, new Object(), queue);
+        Object replacement = ctor.newInstance(holder, patch, new Object(), queue);
+        cache.put(stale, stale);
+        cache.put(replacement, replacement); // equal holder+patch key, new value
+        ((Reference<?>) stale).enqueue();
+
+        drain.invoke(null);
+        assertSame(replacement, cache.get(stale), "drain must not remove a live replacement ref");
+        assertEquals(1, cache.size());
+        JeiTypedItemStackOptHelper.clearCache();
     }
 
     @Test

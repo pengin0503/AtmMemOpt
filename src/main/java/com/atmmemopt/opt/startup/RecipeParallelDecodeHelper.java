@@ -160,6 +160,16 @@ public final class RecipeParallelDecodeHelper {
                 }
             }
             for (int i = 0; i < inputs.size(); i++) {
+                // An interrupted caller must not fall back to sequential decoding: that would
+                // keep doing work after a cancelled reload. future.get() below also fails fast
+                // with InterruptedException while the flag is set, so skipped/blocklisted
+                // entries need the same treatment before runSequentially is reached.
+                if (interrupted || Thread.currentThread().isInterrupted()) {
+                    interrupted = true;
+                    attempts.add(new Attempt<>(null,
+                            new InterruptedException("Parallel decode interrupted"), false, false));
+                    continue;
+                }
                 Future<T> future = futures.get(i);
                 if (future == null) {
                     attempts.add(runSequentially(inputs.get(i), false));
@@ -188,6 +198,11 @@ public final class RecipeParallelDecodeHelper {
                     // Worker failure: learn the serializer type, then retry on this thread.
                     String learned = learnBlocklistedType(inputs.get(i).serializerType);
                     if (learned != null) {
+                        // learnBlocklistedType only returns a non-null value for a new entry.
+                        com.atmmemopt.AtmMemOpt.LOGGER.warn(
+                                "[AtmMemOpt] Recipe serializer '{}' failed during parallel decoding; "
+                                        + "added it to the learned blocklist and will decode this type "
+                                        + "sequentially from now on.", learned);
                         // Newly learned type: also pull any not-yet-started tasks of the same
                         // type back to this thread for the rest of this apply.
                         for (int j = i + 1; j < inputs.size(); j++) {

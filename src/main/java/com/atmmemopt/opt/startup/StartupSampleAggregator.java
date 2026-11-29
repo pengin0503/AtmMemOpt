@@ -22,6 +22,9 @@ public final class StartupSampleAggregator {
 
     private final Map<String, long[]> topFrames = new HashMap<>();
     private final Map<String, long[]> workerSignatures = new HashMap<>();
+    /** Once a full map has no count-1 entries, pruning can never remove anything again. */
+    private final boolean[] topFramesPrunable = {true};
+    private final boolean[] workerSignaturesPrunable = {true};
     private final List<Marker> markers = new ArrayList<>();
     private final int maxDistinctKeys;
     private final long startNanos;
@@ -50,28 +53,38 @@ public final class StartupSampleAggregator {
             StackTraceElement[] frames = entry.getValue();
             String topFrame = frames == null || frames.length == 0 ? "<empty>" : frame(frames[0]);
 
-            droppedTopFrames += addBounded(topFrames, threadName + '\u0000' + topFrame, maxDistinctKeys);
+            droppedTopFrames += addBounded(topFrames, threadName + '\u0000' + topFrame,
+                    maxDistinctKeys, topFramesPrunable);
             if (isWorkerThread(threadName)) {
                 String signature = threadName + WORKER_MARKER + signature(frames);
-                droppedSignatures += addBounded(workerSignatures, signature, maxDistinctKeys);
+                droppedSignatures += addBounded(workerSignatures, signature,
+                        maxDistinctKeys, workerSignaturesPrunable);
             }
         }
     }
 
-    /** Adds a hit, first evicting count-1 keys when the cap is reached; returns entries dropped. */
-    private static long addBounded(Map<String, long[]> counts, String key, int cap) {
+    /**
+     * Adds a hit, first evicting count-1 keys when the cap is reached; returns entries dropped.
+     * {@code prunable} is per-map state: after a full pruning pass leaves the map at or above
+     * the cap, every entry has count > 1 and counts only ever grow, so later passes cannot
+     * remove anything. Skipping them avoids an O(N) scan on every new key.
+     */
+    private static long addBounded(Map<String, long[]> counts, String key, int cap, boolean[] prunable) {
         long[] existing = counts.get(key);
         if (existing != null) {
             existing[0]++;
             return 0L;
         }
         long dropped = 0L;
-        if (counts.size() >= cap) {
+        if (prunable[0] && counts.size() >= cap) {
             // Singletons are the least useful aggregation entries: evict them before
             // rejecting a brand-new key entirely. Count them so the report stays honest.
             int before = counts.size();
             counts.values().removeIf(count -> count[0] <= 1L);
             dropped += before - counts.size();
+            if (counts.size() >= cap) {
+                prunable[0] = false;
+            }
         }
         if (counts.size() >= cap) {
             return dropped + 1L;

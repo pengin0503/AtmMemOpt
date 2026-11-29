@@ -62,6 +62,31 @@ class StartupSampleAggregatorTest {
     }
 
     @Test
+    void fullMapWithoutSingletonsNeverPrunesAgain() {
+        int cap = 2;
+        StartupSampleAggregator aggregator = new StartupSampleAggregator(System.nanoTime(), cap);
+        Thread thread = new Thread(() -> {}, "main");
+        // Two distinct keys, each seen twice: the cap is full with no count-1 entries.
+        for (int repeat = 0; repeat < 2; repeat++) {
+            for (int i = 0; i < cap; i++) {
+                aggregator.recordSample(Map.of(thread,
+                        new StackTraceElement[]{frame("com.example.Hot" + i, "m")}));
+            }
+        }
+        assertEquals(2, aggregator.topFrames(10).size());
+        long before = aggregator.droppedTopFrames();
+
+        // New keys cannot evict these entries; every rejection counts exactly one drop.
+        for (int i = 0; i < 5; i++) {
+            aggregator.recordSample(Map.of(thread,
+                    new StackTraceElement[]{frame("com.example.Cold" + i, "m")}));
+        }
+        assertEquals(before + 5, aggregator.droppedTopFrames());
+        assertEquals(2, aggregator.topFrames(10).size());
+        assertTrue(aggregator.topFrames(10).stream().allMatch(s -> s.label().contains("Hot")));
+    }
+
+    @Test
     void verifiesWorkerThreadNamePredicate() {
         assertTrue(StartupSampleAggregator.isWorkerThread("modloading-sync-worker"));
         assertTrue(StartupSampleAggregator.isWorkerThread("ModLoading-worker-3"));

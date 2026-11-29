@@ -92,6 +92,43 @@ class RecipeParallelDecodeHelperTest {
     }
 
     @Test
+    void interruptedCallerDoesNotRunSequentialFallback() {
+        String type = "atmmemopt_test:interrupted_" + System.nanoTime();
+        // Learn the type first so the task below is never submitted (null future -> fallback).
+        RecipeParallelDecodeHelper.Input<Integer> seed = new RecipeParallelDecodeHelper.Input<>(
+                "atmmemopt_test:seed", type, () -> {
+                    throw new IllegalArgumentException("simulated non-thread-safe serializer");
+                });
+        RecipeParallelDecodeHelper.decodeAll(List.of(seed), true);
+        assertTrue(RecipeParallelDecodeHelper.isBlocklisted(type));
+
+        AtomicBoolean decodedSequentially = new AtomicBoolean();
+        RecipeParallelDecodeHelper.Input<Integer> blocked = new RecipeParallelDecodeHelper.Input<>(
+                "atmmemopt_test:blocked", type, () -> {
+                    decodedSequentially.set(true);
+                    return 7;
+                });
+
+        boolean staleInterrupt = Thread.interrupted();
+        try {
+            Thread.currentThread().interrupt();
+            List<RecipeParallelDecodeHelper.Attempt<Integer>> attempts =
+                    RecipeParallelDecodeHelper.decodeAll(List.of(blocked), true);
+
+            assertEquals(1, attempts.size());
+            assertNull(attempts.get(0).value);
+            assertTrue(attempts.get(0).error instanceof InterruptedException);
+            assertFalse(decodedSequentially.get(), "cancelled reload must not decode sequentially");
+            assertTrue(Thread.currentThread().isInterrupted(), "interrupt flag must be restored");
+        } finally {
+            Thread.interrupted();
+            if (staleInterrupt) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    @Test
     void sequentialRetryFailureIsCapturedForVanillaErrorHandling() {
         String type = "atmmemopt_test:always_broken_" + System.nanoTime();
         RecipeParallelDecodeHelper.Input<String> broken = new RecipeParallelDecodeHelper.Input<>(
