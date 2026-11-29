@@ -14,8 +14,10 @@ import com.atmmemopt.opt.patch.DataComponentPatchOptHelper;
 import com.atmmemopt.opt.resloc.ResourceLocationOptHelper;
 import com.atmmemopt.opt.shapes.VoxelShapeOptHelper;
 import com.atmmemopt.opt.startup.JeiFilterOptHelper;
+import com.atmmemopt.opt.startup.KubeJsSkipLogFilter;
 import com.atmmemopt.opt.startup.KubeJsSkipLogHelper;
 import com.atmmemopt.opt.startup.ReloadProfiler;
+import com.atmmemopt.opt.startup.StartupSampler;
 import com.atmmemopt.opt.tags.TagEntryOptHelper;
 import com.atmmemopt.opt.tick.EntityMergeOptHelper;
 import com.atmmemopt.opt.tick.HopperOptHelper;
@@ -282,9 +284,16 @@ public final class AtmMemOptServerCommands {
 
         boolean m29Cfg = ModList.get().isLoaded("kubejs") && AtmMemOptConfig.ENABLE_KUBEJS_SKIP_LOG_OPT.get();
         sendAndLog(source, logBuf, Component.literal(String.format(
-                "M29 (KubeJS SkipLog): %s | suppressed=%d",
+                "M29 (KubeJS SkipLog): %s | suppressedInfoSkip=%d, suppressedConditions=%d (filter=%s)",
                 formatModuleState("M29", m29Cfg),
-                KubeJsSkipLogHelper.getSuppressedCount()
+                KubeJsSkipLogHelper.getSuppressedCount(),
+                KubeJsSkipLogHelper.getSuppressedConditionsCount(),
+                KubeJsSkipLogFilter.isInstalled() ? "ON" : "OFF"
+        )).withStyle(ChatFormatting.GREEN));
+
+        sendAndLog(source, logBuf, Component.literal(String.format(
+                "M31 sampler: %s (report: logs/atmmemopt-startup-samples.txt)",
+                StartupSampler.status()
         )).withStyle(ChatFormatting.GREEN));
 
         sendAndLog(source, logBuf, Component.literal(String.format(
