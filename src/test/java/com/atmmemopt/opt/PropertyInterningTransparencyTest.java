@@ -32,7 +32,6 @@ import java.util.Random;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * P3 (CACHE TRANSPARENCY). Guards the intern-cache invariant behind PR #30/#31-style recipe
@@ -125,7 +124,7 @@ class PropertyInterningTransparencyTest {
             };
             Climate.Parameter[] coldArray = ClimateParameterOptHelper.internArray(array);
             Climate.Parameter[] warmArray = ClimateParameterOptHelper.internArray(array.clone());
-            assertTrue(Arrays.equals(coldArray, warmArray));
+            assertSame(coldArray, warmArray, "warm array interning must return the canonical array instance");
             assertEquals(Arrays.hashCode(coldArray), Arrays.hashCode(warmArray));
             assertEquals(Arrays.hashCode(array), Arrays.hashCode(coldArray));
 

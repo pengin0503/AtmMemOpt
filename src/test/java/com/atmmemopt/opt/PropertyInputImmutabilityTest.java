@@ -256,18 +256,19 @@ class PropertyInputImmutabilityTest {
     void p2EmptySlotArrayAndReloadListenerListAreCallerSafe() {
         Random random = new Random(0x5EED_0000_0000_0009L);
         for (int iteration = 0; iteration < 200; iteration++) {
-            // M-02: the interned empty sentinel must never escape through a caller-owned array.
+            // M-02: the returned array must be caller-owned; mutating it must not
+            // poison the cached empty-slot sentinel.
             int length = random.nextInt(8);
-            SpellSlot[] callerArray = new SpellSlot[length];
-            SpellSlot[] before = callerArray.clone();
             SpellSlot[] fromHelper = SpellContainerOptHelper.getEmptySlotArray(length);
-            assertArrayEquals(before, callerArray, "caller array must be untouched");
             assertEquals(length, fromHelper.length);
             for (int i = 0; i < length; i++) {
                 assertNull(fromHelper[i]);
             }
             if (length > 0) {
                 fromHelper[0] = new SpellSlot(null, 1);
+                SpellSlot[] secondCall = SpellContainerOptHelper.getEmptySlotArray(length);
+                assertNull(secondCall[0],
+                        "Mutating the returned array must not poison the cached empty slot array");
             }
 
             List<PreparableReloadListener> listeners = new ArrayList<>();
