@@ -27,6 +27,7 @@ import com.atmmemopt.opt.render.UnfocusedFpsLimitHelper;
 import com.atmmemopt.opt.resloc.ResourceLocationOptHelper;
 import com.atmmemopt.opt.shapes.VoxelShapeOptHelper;
 import com.atmmemopt.opt.startup.AetherOptHelper;
+import com.atmmemopt.opt.startup.DataMapPreparseHelper;
 import com.atmmemopt.opt.startup.KubeJsSkipLogFilter;
 import com.atmmemopt.opt.startup.ParallelJsonReloadHelper;
 import com.atmmemopt.opt.startup.RecipeMemoizationHelper;
@@ -88,6 +89,7 @@ public class AtmMemOpt {
         RecipeParallelDecodeHelper.refreshConfig();
         RecipeMemoizationHelper.refreshConfig();
         ParallelJsonReloadHelper.refreshConfig();
+        DataMapPreparseHelper.refreshConfig();
         AetherOptHelper.refreshConfig();
         RegionCompressionOptHelper.applyConfiguredMode();
         // M-06: M38a is applied by a helper rather than a mixin; reflect that in [IO] status.
@@ -222,6 +224,7 @@ public class AtmMemOpt {
         RecipeParallelDecodeHelper.refreshConfig();
         RecipeMemoizationHelper.refreshConfig();
         ParallelJsonReloadHelper.refreshConfig();
+        DataMapPreparseHelper.refreshConfig();
         AetherOptHelper.refreshConfig();
         RegionCompressionOptHelper.applyConfiguredMode();
         if (FMLEnvironment.dist == Dist.CLIENT) {

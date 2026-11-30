@@ -14,6 +14,7 @@ import com.atmmemopt.opt.owo.OwoDerivedOptHelper;
 import com.atmmemopt.opt.patch.DataComponentPatchOptHelper;
 import com.atmmemopt.opt.resloc.ResourceLocationOptHelper;
 import com.atmmemopt.opt.shapes.VoxelShapeOptHelper;
+import com.atmmemopt.opt.startup.DataMapPreparseHelper;
 import com.atmmemopt.opt.startup.JeiFilterOptHelper;
 import com.atmmemopt.opt.startup.KubeJsAssetValidationHelper;
 import com.atmmemopt.opt.startup.KubeJsSkipLogFilter;
@@ -391,6 +392,17 @@ public final class AtmMemOptServerCommands {
         )).withStyle(ChatFormatting.GREEN));
 
         sendAndLog(source, logBuf, Component.literal(String.format(
+                "M46 (DataMap prepare-only preparse, default OFF): %s | sessions=%d, preparsed=%d, replayed=%d, fallback=%d, abortedSessions=%d, workerTasks=%d",
+                formatModuleState("M46", AtmMemOptConfig.ENABLE_DATA_MAP_PREPARSE.get()),
+                DataMapPreparseHelper.getSessions(),
+                DataMapPreparseHelper.getPreparsedFiles(),
+                DataMapPreparseHelper.getReplayedFiles(),
+                DataMapPreparseHelper.getFallbackFiles(),
+                DataMapPreparseHelper.getAbortedSessions(),
+                DataMapPreparseHelper.getWorkerTasks()
+        )).withStyle(ChatFormatting.GREEN));
+
+        sendAndLog(source, logBuf, Component.literal(String.format(
                 "M38 (Storage/Disk IO): regionMode=%s (applied=%s), logSpamFilter=%s (suppressed=%d)",
                 RegionCompressionOptHelper.getActiveMode(),
                 RegionCompressionOptHelper.isApplied() ? "ON" : "OFF",
@@ -444,13 +456,14 @@ public final class AtmMemOptServerCommands {
         )).withStyle(ChatFormatting.GREEN));
 
         sendAndLog(source, logBuf, Component.literal(String.format(
-                "[LOAD] %s (%d active) | jsonFilesParallel=%d, aetherSkipped=%d, kubejsScansSkipped=%d, jeistuffSkipped=%d",
+                "[LOAD] %s (%d active) | jsonFilesParallel=%d, aetherSkipped=%d, kubejsScansSkipped=%d, jeistuffSkipped=%d, dataMapReplayed=%d",
                 AtmMemOptConfig.ENABLE_LOAD_OPTIMIZATIONS.get() ? "ON" : "OFF",
                 AtmMemOptMixinPlugin.getAppliedCount(com.atmmemopt.OptCategory.LOAD),
                 ParallelJsonReloadHelper.getFilesParsedParallel(),
                 com.atmmemopt.opt.startup.AetherOptHelper.getPreparesSkipped(),
                 KubeJsAssetValidationHelper.getScansSkipped(),
-                ReloadProfiler.getJeiStuffLootSkipped()
+                ReloadProfiler.getJeiStuffLootSkipped(),
+                DataMapPreparseHelper.getReplayedFiles()
         )).withStyle(ChatFormatting.GREEN));
 
         long logsSuppressed = KubeJsSkipLogHelper.getSuppressedCount()

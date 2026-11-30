@@ -1,6 +1,7 @@
 package com.atmmemopt.mixin.recipe;
 
 import com.google.gson.JsonElement;
+import net.minecraft.core.HolderLookup;
 import net.neoforged.neoforge.common.conditions.ConditionalOps;
 import net.neoforged.neoforge.common.conditions.ICondition.IContext;
 import net.neoforged.neoforge.resource.ContextAwareReloadListener;
@@ -15,4 +16,7 @@ public interface ContextAwareReloadListenerInvoker {
 
     @Invoker("getContext")
     IContext atmmemopt$getConditionContext();
+
+    @Invoker("getRegistryLookup")
+    HolderLookup.Provider atmmemopt$getRegistryLookup();
 }

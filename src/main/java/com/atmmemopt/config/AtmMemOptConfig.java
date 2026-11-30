@@ -121,6 +121,7 @@ public final class AtmMemOptConfig {
     public static final ModConfigSpec.BooleanValue ENABLE_KUBEJS_SKIP_ASSET_VALIDATION;
     public static final ModConfigSpec.BooleanValue ENABLE_PARALLEL_JSON_RELOAD;
     public static final ModConfigSpec.IntValue PARALLEL_JSON_RELOAD_MIN_FILES;
+    public static final ModConfigSpec.BooleanValue ENABLE_DATA_MAP_PREPARSE;
     public static final ModConfigSpec.BooleanValue ENABLE_REGION_COMPRESSION_OPT;
     public static final ModConfigSpec.ConfigValue<String> REGION_COMPRESSION_MODE;
     public static final ModConfigSpec.BooleanValue ENABLE_STARTUP_LOG_SPAM_FILTER;
@@ -585,6 +586,10 @@ public final class AtmMemOptConfig {
         PARALLEL_JSON_RELOAD_MIN_FILES = builder
                 .comment("Module 37: Minimum JSON file count in a directory before parallel scanning is used. Applied on config reload.")
                 .defineInRange("parallelJsonReloadMinFiles", 256, 16, 100000);
+
+        ENABLE_DATA_MAP_PREPARSE = builder
+                .comment("Module 46 (World Load / Reload, default OFF): Pre-read and pre-decode DataMapLoader's data-map JSON on the bounded worker pool before the sequential vanilla load replays the parsed results in exact order. The vanilla load/apply path, error logging/skip semantics and iteration order are unchanged; any pre-parse failure or identity mismatch falls back to the exact sequential readData. Requires restart (mixin toggle read at startup). EXPERIMENTAL: keep OFF until an ON/OFF ATM10 parity run matches.")
+                .define("enableDataMapPreparse", false);
 
         ENABLE_REGION_COMPRESSION_OPT = builder
                 .comment("Module 38a (Storage / Chunk I/O): Configure MC 1.21.1's native RegionFileVersion for chunk saves (default 'lz4': 5-10x faster chunk save/load CPU & I/O, 100% vanilla-readable).")
