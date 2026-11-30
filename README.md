@@ -83,4 +83,5 @@ Output: `build/libs/atmmemopt-0.1.0.jar`. Full build notes in `docs/handoff.md` 
 - `docs/handoff.md` — module specs, config reference, measured results, and the Phase 4 in-game test checklist
 - `docs/investigation.md` — Phase 1 bytecode investigation of the target classes
 - `docs/load_profile.md` — Phase 4 load-time analysis
+- `docs/future_modpacks.md` — Future outlook for supporting other modpacks (1.21.1 NeoForge packs, ATM11/BMC6 on 26.1.2, and multi-loader considerations)
 - `stage3-report.md` — Stage 3 (M22–M26) implementation / audit-only notes and unverified-compilation disclaimer
