@@ -222,6 +222,13 @@ public final class RecipeMemoizationHelper {
         lastFingerprint = RecipeMemoizationPolicy.sha256Hex(idPlusJson);
     }
 
+    /** Records an already-computed streaming SHA-256 fingerprint hex string. */
+    public static void recordPrecomputedFingerprint(String fingerprintHex) {
+        if (fingerprintHex != null) {
+            lastFingerprint = fingerprintHex;
+        }
+    }
+
     public static String getFingerprint() {
         return lastFingerprint;
     }

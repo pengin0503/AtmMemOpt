@@ -31,6 +31,8 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -162,7 +164,7 @@ public abstract class RecipeManagerMixin {
 
         RecipeParallelDecodeHelper.recordApply(loadedIds, session.parallelUsed(), session.fallbackRetries());
         // Identical for memo ON/OFF: lets /atmmemopt status compare recipe collections.
-        RecipeMemoizationHelper.recordFingerprint(session.fingerprintLines());
+        RecipeMemoizationHelper.recordPrecomputedFingerprint(session.fingerprintHex());
         AtmMemOpt.LOGGER.info(
                 "[AtmMemOpt] M32/M35 apply: inputs={} predecoded={} finalLoaded={} workerEmpties={} recovered={} "
                         + "confirmedSkips={} fallbackRetries={} blocklistedTypes={} liveFallbacks={}",
@@ -191,13 +193,23 @@ public abstract class RecipeManagerMixin {
         boolean useMemo = RecipeMemoizationPolicy.canMemoize(
                 object.size(), RecipeMemoizationHelper.getMaxEntries(), globalKey != null);
 
-        List<String> fingerprintLines = new ArrayList<>(object.size());
-        List<Object> expectedInputs = new ArrayList<>(object.size());
+        int activeCount = 0;
+        for (ResourceLocation rl : object.keySet()) {
+            if (!rl.getPath().startsWith("_")) {
+                activeCount++;
+            }
+        }
+        RecipeMemoizationPolicy.IncrementalFingerprint fingerprint =
+                new RecipeMemoizationPolicy.IncrementalFingerprint(activeCount);
+        MessageDigest recipeDigest = useMemo ? RecipeMemoizationPolicy.newSha256Digest() : null;
+        byte[] digestIntBuf = useMemo ? new byte[4] : null;
+
+        List<Object> expectedInputs = new ArrayList<>(activeCount);
         List<RecipeParallelDecodeHelper.Input<Optional<WithConditions<Recipe<?>>>>> inputs =
-                new ArrayList<>(object.size());
-        List<String> memoKeys = new ArrayList<>(object.size());
+                new ArrayList<>(activeCount);
+        List<String> memoKeys = new ArrayList<>(activeCount);
         List<RecipeParallelDecodeHelper.Attempt<Optional<WithConditions<Recipe<?>>>>> cached =
-                new ArrayList<>(Collections.nCopies(object.size(), null));
+                new ArrayList<>(Collections.nCopies(activeCount, null));
 
         int index = 0;
         for (Map.Entry<ResourceLocation, JsonElement> entry : object.entrySet()) {
@@ -210,13 +222,14 @@ public abstract class RecipeManagerMixin {
             String id = resourcelocation.toString();
             expectedInputs.add(json);
             String jsonText = json == null ? "<null>" : json.toString();
-            fingerprintLines.add(id + "\u0000" + jsonText);
+            byte[] jsonUtf8 = jsonText.getBytes(StandardCharsets.UTF_8);
+            fingerprint.updateEntry(id, jsonUtf8);
 
             String memoKey = null;
             if (useMemo && !RecipeMemoizationPolicy.hasConditionalContent(jsonText)) {
                 memoKey = RecipeMemoizationPolicy.recipeKey(
-                        globalKey, index, id, RecipeMemoizationPolicy.sha256Hex(
-                                Collections.singletonList(jsonText)));
+                        globalKey, index, id,
+                        RecipeMemoizationPolicy.sha256SingleUtf8Hex(recipeDigest, digestIntBuf, jsonUtf8));
                 Optional<RecipeMemoizationHelper.Cached> hit = RecipeMemoizationHelper.lookup(memoKey);
                 if (hit.isPresent()) {
                     cached.set(index, RecipeParallelDecodeHelper.Attempt.cached(hit.get().decoded));
@@ -230,6 +243,7 @@ public abstract class RecipeManagerMixin {
             memoKeys.add(memoKey);
             index++;
         }
+        String fingerprintHex = fingerprint.finishHex();
 
         boolean useParallel = parallelEnabled && !inputs.isEmpty();
         if (useParallel) {
@@ -281,7 +295,7 @@ public abstract class RecipeManagerMixin {
         return new RecipePredecodeSession<>(
                 expectedInputs.toArray(new Object[0]),
                 aligned,
-                fingerprintLines,
+                fingerprintHex,
                 parallelUsed,
                 fallbackRetries,
                 predecodedLoaded

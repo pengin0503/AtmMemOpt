@@ -2,6 +2,10 @@ package com.atmmemopt.opt.startup;
 
 import org.junit.jupiter.api.Test;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -32,7 +36,7 @@ class RecipePredecodeSessionTest {
         RecipePredecodeSession<String> session = new RecipePredecodeSession<>(
                 new Object[]{in0, in1, in2},
                 attempts,
-                List.of("a", "b", "c"),
+                "deadbeef",
                 true,
                 1,
                 3
@@ -41,6 +45,7 @@ class RecipePredecodeSessionTest {
         assertSame(attempts[0], session.pollIfMatches(in0));
         assertSame(attempts[1], session.pollIfMatches(null));
         assertSame(attempts[2], session.pollIfMatches(in2));
+        assertEquals("deadbeef", session.fingerprintHex());
         assertEquals(3, session.matchedCount());
         assertEquals(0, session.liveFallbacks());
         assertFalse(session.isInvalidated());
@@ -61,7 +66,7 @@ class RecipePredecodeSessionTest {
         RecipePredecodeSession<String> session = new RecipePredecodeSession<>(
                 new Object[]{in0, in1},
                 attempts,
-                List.of("a", "b"),
+                "01234567",
                 false,
                 0,
                 2
@@ -83,10 +88,52 @@ class RecipePredecodeSessionTest {
         assertThrows(IllegalArgumentException.class, () -> new RecipePredecodeSession<>(
                 new Object[]{new Object()},
                 attemptsOf("a", "b"),
-                List.of(),
+                "0",
                 false,
                 0,
                 0
         ));
+    }
+
+    @Test
+    void reusableSingleHashMatchesListSha256BitForBit() {
+        MessageDigest md = RecipeMemoizationPolicy.newSha256Digest();
+        byte[] intBuf = new byte[4];
+        String[] samples = {
+                "",
+                "{\"type\":\"minecraft:crafting_shaped\"}",
+                "日本語レシピ名_★_émoji",
+                null
+        };
+        for (String sample : samples) {
+            String expected = RecipeMemoizationPolicy.sha256Hex(Collections.singletonList(sample));
+            byte[] utf8 = sample == null ? null : sample.getBytes(StandardCharsets.UTF_8);
+            String actual = RecipeMemoizationPolicy.sha256SingleUtf8Hex(md, intBuf, utf8);
+            assertEquals(expected, actual, "Mismatch for sample: " + sample);
+        }
+    }
+
+    @Test
+    void incrementalFingerprintMatchesListSha256BitForBit() {
+        // 0 entries
+        assertEquals(
+                RecipeMemoizationPolicy.sha256Hex(Collections.emptyList()),
+                new RecipeMemoizationPolicy.IncrementalFingerprint(0).finishHex()
+        );
+
+        // 500 mixed entries (ASCII, Unicode, empty, null)
+        List<String> lines = new ArrayList<>(500);
+        RecipeMemoizationPolicy.IncrementalFingerprint inc =
+                new RecipeMemoizationPolicy.IncrementalFingerprint(500);
+        for (int i = 0; i < 500; i++) {
+            String id = "allthetweaks:recipe_" + i;
+            String json = (i % 10 == 0) ? null
+                    : (i % 7 == 0) ? "{\"name\":\"星_" + i + "\"}"
+                    : "{\"type\":\"minecraft:crafting_shaped\",\"i\":" + i + "}";
+            String jsonText = json == null ? "<null>" : json;
+            lines.add(id + "\u0000" + jsonText);
+            inc.updateEntry(id, json == null ? null : json.getBytes(StandardCharsets.UTF_8));
+        }
+        assertEquals(RecipeMemoizationPolicy.sha256Hex(lines), inc.finishHex());
     }
 }

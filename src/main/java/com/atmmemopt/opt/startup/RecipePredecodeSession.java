@@ -1,7 +1,5 @@
 package com.atmmemopt.opt.startup;
 
-import java.util.List;
-
 /**
  * Per-apply pre-decoded recipe stream consumed by {@code RecipeManagerMixin}'s non-cancelling
  * {@code @WrapOperation} around {@code Recipe.CONDITIONAL_CODEC.parse(...)}.
@@ -12,7 +10,7 @@ import java.util.List;
 public final class RecipePredecodeSession<T> {
     private final Object[] expectedInputs;
     private final RecipeParallelDecodeHelper.Attempt<T>[] attempts;
-    private final List<String> fingerprintLines;
+    private final String fingerprintHex;
     private final boolean parallelUsed;
     private final int fallbackRetries;
     private final int predecodedLoaded;
@@ -24,7 +22,7 @@ public final class RecipePredecodeSession<T> {
     public RecipePredecodeSession(
             Object[] expectedInputs,
             RecipeParallelDecodeHelper.Attempt<T>[] attempts,
-            List<String> fingerprintLines,
+            String fingerprintHex,
             boolean parallelUsed,
             int fallbackRetries,
             int predecodedLoaded
@@ -36,7 +34,7 @@ public final class RecipePredecodeSession<T> {
         }
         this.expectedInputs = expectedInputs;
         this.attempts = attempts;
-        this.fingerprintLines = fingerprintLines;
+        this.fingerprintHex = fingerprintHex;
         this.parallelUsed = parallelUsed;
         this.fallbackRetries = fallbackRetries;
         this.predecodedLoaded = predecodedLoaded;
@@ -61,8 +59,8 @@ public final class RecipePredecodeSession<T> {
         return expectedInputs.length;
     }
 
-    public List<String> fingerprintLines() {
-        return fingerprintLines;
+    public String fingerprintHex() {
+        return fingerprintHex;
     }
 
     public boolean parallelUsed() {
