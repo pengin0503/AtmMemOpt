@@ -116,7 +116,9 @@ public final class LightTextureOptHelper {
             return true;
         }
 
-        lastLevel = new WeakReference<>(level);
+        if (lastLevel.get() != level) {
+            lastLevel = new WeakReference<>(level);
+        }
         lastStateHash = hash;
         hasPrevious = true;
         consecutiveSkips = 0;

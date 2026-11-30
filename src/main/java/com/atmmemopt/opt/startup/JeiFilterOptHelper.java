@@ -23,6 +23,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiFunction;
 
@@ -134,8 +135,9 @@ public final class JeiFilterOptHelper {
         // to the invoker interface happens here (JEI version drift cannot CCE at runtime).
 
         int threads = Math.max(2, Math.min(4, Runtime.getRuntime().availableProcessors() - 1));
+        AtomicInteger threadSeq = new AtomicInteger();
         ExecutorService pool = Executors.newFixedThreadPool(threads, r -> {
-            Thread t = new Thread(r, "AtmMemOpt-JEI-Index");
+            Thread t = new Thread(r, "AtmMemOpt-JEI-Index-" + threadSeq.incrementAndGet());
             t.setDaemon(true);
             return t;
         });
@@ -182,6 +184,14 @@ public final class JeiFilterOptHelper {
                     targetMap.put(res.prefixInfo(), res.searchable());
                     timingsMs.put(idx, res.elapsedMs());
                 } catch (Throwable t) {
+                    Throwable root = t instanceof java.util.concurrent.CompletionException ce && ce.getCause() != null
+                            ? ce.getCause() : t;
+                    if (root instanceof VirtualMachineError err) {
+                        throw err;
+                    }
+                    if (root instanceof LinkageError err) {
+                        throw err;
+                    }
                     AtmMemOpt.LOGGER.warn("[AtmMemOpt] Parallel JEI index {} failed, falling back to main thread", idx, t);
                     PrefixInfo<IListElementInfo<?>, IListElement<?>> prefixInfo = submittedPrefixes.get(idx);
                     long s = System.nanoTime();

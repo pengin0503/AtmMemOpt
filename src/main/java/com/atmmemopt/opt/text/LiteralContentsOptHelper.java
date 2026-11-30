@@ -36,6 +36,11 @@ public final class LiteralContentsOptHelper {
         }
         try {
             maxEntries = AtmMemOptConfig.LITERAL_CONTENTS_MAX_CACHE_ENTRIES.get();
+            drainQueue();
+            if (CACHE.size() > maxEntries) {
+                EVICTIONS.add(CACHE.size());
+                CACHE.clear();
+            }
         } catch (IllegalStateException ignored) {
         }
     }
