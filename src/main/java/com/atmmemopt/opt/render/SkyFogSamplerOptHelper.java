@@ -39,8 +39,8 @@ public final class SkyFogSamplerOptHelper {
         final int qz;
         final Vec3 result;
 
-        SkyEntry(Object level, int qx, int qy, int qz, Vec3 result) {
-            this.level = new WeakReference<>(level);
+        SkyEntry(WeakReference<Object> levelRef, int qx, int qy, int qz, Vec3 result) {
+            this.level = levelRef;
             this.qx = qx;
             this.qy = qy;
             this.qz = qz;
@@ -56,8 +56,8 @@ public final class SkyFogSamplerOptHelper {
         final int timeBucket;
         final Vec3 result;
 
-        FogEntry(Object level, int qx, int qy, int qz, int timeBucket, Vec3 result) {
-            this.level = new WeakReference<>(level);
+        FogEntry(WeakReference<Object> levelRef, int qx, int qy, int qz, int timeBucket, Vec3 result) {
+            this.level = levelRef;
             this.qx = qx;
             this.qy = qy;
             this.qz = qz;
@@ -104,7 +104,11 @@ public final class SkyFogSamplerOptHelper {
 
     public static Vec3 storeSky(Object level, Vec3 scaledPos, Vec3 result) {
         if (enabled && level != null && scaledPos != null && result != null) {
-            skyEntry = new SkyEntry(level,
+            SkyEntry prev = skyEntry;
+            WeakReference<Object> levelRef = (prev != null && prev.level.get() == level)
+                    ? prev.level
+                    : new WeakReference<>(level);
+            skyEntry = new SkyEntry(levelRef,
                     (int) Math.floor(scaledPos.x * 16.0D),
                     (int) Math.floor(scaledPos.y * 16.0D),
                     (int) Math.floor(scaledPos.z * 16.0D),
@@ -135,7 +139,11 @@ public final class SkyFogSamplerOptHelper {
 
     public static Vec3 storeFog(Object level, Vec3 scaledPos, float timeOfDay, Vec3 result) {
         if (enabled && level != null && scaledPos != null && result != null) {
-            fogEntry = new FogEntry(level,
+            FogEntry prev = fogEntry;
+            WeakReference<Object> levelRef = (prev != null && prev.level.get() == level)
+                    ? prev.level
+                    : new WeakReference<>(level);
+            fogEntry = new FogEntry(levelRef,
                     (int) Math.floor(scaledPos.x * 16.0D),
                     (int) Math.floor(scaledPos.y * 16.0D),
                     (int) Math.floor(scaledPos.z * 16.0D),

@@ -203,25 +203,27 @@ public final class ParallelJsonReloadHelper {
             return false;
         }
 
-        List<ResourceLocation> fileLocs = new ArrayList<>(size);
-        List<ResourceLocation> ids = new ArrayList<>(size);
-        List<Callable<JsonElement>> tasks = new ArrayList<>(size);
+        ResourceLocation[] fileLocs = new ResourceLocation[size];
+        ResourceLocation[] ids = new ResourceLocation[size];
+        Resource[] resourceArr = new Resource[size];
 
+        int idx = 0;
         for (Map.Entry<ResourceLocation, Resource> entry : resources.entrySet()) {
             ResourceLocation fileLoc = entry.getKey();
-            ResourceLocation id = converter.fileToId(fileLoc);
-            Resource resource = entry.getValue();
-            fileLocs.add(fileLoc);
-            ids.add(id);
-            tasks.add(() -> readAndParse(resource::openAsReader,
-                    reader -> GsonHelper.fromJson(gson, reader, JsonElement.class)));
+            fileLocs[idx] = fileLoc;
+            ids[idx] = converter.fileToId(fileLoc);
+            resourceArr[idx] = entry.getValue();
+            idx++;
         }
 
-        List<ParseOutcome<JsonElement>> outcomes = parseAllParallel(tasks);
+        // Chunk directly over Resource[] with zero per-file lambda allocations
+        // (eliminates 650k+ Callable/ReaderSupplier/JsonParser lambdas on ATM10's 218k files).
+        List<ParseOutcome<JsonElement>> outcomes =
+                parseResourcesChunked(resourceArr, gson, CHUNK_SIZE, AtmMemOptWorkers.getPool());
         Logger log = vanillaLogger != null ? vanillaLogger : LOGGER;
         for (int i = 0; i < size; i++) {
-            ResourceLocation fileLoc = fileLocs.get(i);
-            ResourceLocation id = ids.get(i);
+            ResourceLocation fileLoc = fileLocs[i];
+            ResourceLocation id = ids[i];
             ParseOutcome<JsonElement> outcome = outcomes.get(i);
             if (outcome.error != null) {
                 Throwable err = outcome.error;
@@ -245,6 +247,78 @@ public final class ParallelJsonReloadHelper {
         DIRECTORIES_PARALLELIZED.increment();
         FILES_PARSED_PARALLEL.add(size);
         return true;
+    }
+
+    private static List<ParseOutcome<JsonElement>> parseResourcesChunked(
+            Resource[] resources, Gson gson, int chunkSize, ExecutorService executor) {
+        int n = resources.length;
+        List<ParseOutcome<JsonElement>> outcomes = new ArrayList<>(n);
+        if (n == 0) {
+            return outcomes;
+        }
+        int step = Math.max(1, chunkSize);
+        int chunkCount = (n + step - 1) / step;
+        List<Future<List<ParseOutcome<JsonElement>>>> futures = new ArrayList<>(chunkCount);
+        int[] chunkSizes = new int[chunkCount];
+        int cIdx = 0;
+        for (int from = 0; from < n; from += step) {
+            int startIdx = from;
+            int endIdx = Math.min(n, from + step);
+            chunkSizes[cIdx++] = endIdx - startIdx;
+            futures.add(executor.submit(() -> {
+                List<ParseOutcome<JsonElement>> chunkOut = new ArrayList<>(endIdx - startIdx);
+                for (int i = startIdx; i < endIdx; i++) {
+                    try (Reader reader = resources[i].openAsReader()) {
+                        chunkOut.add(ParseOutcome.ok(GsonHelper.fromJson(gson, reader, JsonElement.class)));
+                    } catch (Throwable t) {
+                        chunkOut.add(ParseOutcome.fail(t));
+                    }
+                }
+                return chunkOut;
+            }));
+        }
+        for (int c = 0; c < chunkCount; c++) {
+            int expected = chunkSizes[c];
+            List<ParseOutcome<JsonElement>> chunkOut;
+            try {
+                chunkOut = futures.get(c).get();
+            } catch (InterruptedException e) {
+                FALLBACKS.increment();
+                for (int j = c; j < chunkCount; j++) {
+                    int chunkStart = j * step;
+                    int chunkEnd = Math.min(n, chunkStart + step);
+                    Future<List<ParseOutcome<JsonElement>>> future = futures.get(j);
+                    if (future.isDone()) {
+                        try {
+                            outcomes.addAll(future.get());
+                        } catch (InterruptedException ie) {
+                            outcomes.addAll(failedChunk(chunkSizes[j], ie));
+                        } catch (ExecutionException ee) {
+                            Throwable cause = ee.getCause() != null ? ee.getCause() : ee;
+                            outcomes.addAll(failedChunk(chunkSizes[j], cause));
+                        } catch (Throwable t) {
+                            outcomes.addAll(failedChunk(chunkSizes[j], t));
+                        }
+                    } else {
+                        future.cancel(true);
+                        for (int i = chunkStart; i < chunkEnd; i++) {
+                            try (Reader reader = resources[i].openAsReader()) {
+                                outcomes.add(ParseOutcome.ok(GsonHelper.fromJson(gson, reader, JsonElement.class)));
+                            } catch (Throwable t) {
+                                outcomes.add(ParseOutcome.fail(t));
+                            }
+                        }
+                    }
+                }
+                Thread.currentThread().interrupt();
+                break;
+            } catch (ExecutionException e) {
+                Throwable cause = e.getCause() != null ? e.getCause() : e;
+                chunkOut = failedChunk(expected, cause);
+            }
+            outcomes.addAll(chunkOut);
+        }
+        return outcomes;
     }
 
     public static long getDirectoriesParallelized() {
