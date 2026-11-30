@@ -1,12 +1,87 @@
 package com.atmmemopt.config;
 
+import com.atmmemopt.opt.jei.JeiParallelCategoryPolicy;
 import org.junit.jupiter.api.Test;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Wave 9: locks the recommended default values of the four changed config keys. */
 class AtmMemOptConfigDefaultsTest {
+
+    /**
+     * Wave 14: recorded justification for every namespace on the default M34 allowlist.
+     *
+     * <p>The audit gate is the same one the original 13 namespaces passed in PR #32's
+     * category-by-category bytecode audit (137 categories). A worker in
+     * {@code JeiParallelAddRecipesHelper.computeOne} calls {@code category.isHandled(recipe)},
+     * {@code IngredientSupplierHelper.getIngredientSupplier} (which calls
+     * {@code category.setRecipe}) and {@code IIngredientHelper#getUid(ingredient, UidContext.Recipe)}.
+     * A namespace qualifies only when static evidence shows all three properties:
+     * <ol>
+     *   <li>UID is a deterministic function of recipe content (no hidden mutable state
+     *       affecting it);</li>
+     *   <li>{@code setRecipe}/{@code isHandled} touch no category-shared, non-thread-safe
+     *       mutable state;</li>
+     *   <li>UID computation has no registry/tag build-order dependence.</li>
+     * </ol>
+     * Any candidate without such evidence stays off the list (fail closed). The two
+     * namespaces with publicly documented unsafe categories are kept only in their safe
+     * subset; those categories are pre-seeded in {@code BUILTIN_BLOCKED} in code.
+     */
+    private static final Map<String, String> AUDITED_M34_NAMESPACES = new LinkedHashMap<>();
+
+    static {
+        AUDITED_M34_NAMESPACES.put("minecraft",
+                "PR #32 audited; vanilla ingredient UIDs derive deterministically from recipe "
+                        + "content, vanilla categories keep no hidden mutable state in "
+                        + "setRecipe/isHandled, and no registry-order dependence applies.");
+        AUDITED_M34_NAMESPACES.put("farmersdelight",
+                "PR #32 audited member of the 13-namespace set; deterministic UID from recipe "
+                        + "content, no category-shared mutable state, no registry-order dependence.");
+        AUDITED_M34_NAMESPACES.put("create",
+                "PR #32 audited; the sole known unsafe category create:sequenced_assembly "
+                        + "(shared HashMap.computeIfAbsent in getSubCategory) is pre-seeded in "
+                        + "BUILTIN_BLOCKED; all remaining create categories passed the three criteria.");
+        AUDITED_M34_NAMESPACES.put("botanypots",
+                "PR #32 audited member of the 13-namespace set; deterministic UID from recipe "
+                        + "content, no category-shared mutable state, no registry-order dependence.");
+        AUDITED_M34_NAMESPACES.put("xycraft_machines",
+                "PR #32 audited member of the 13-namespace set; deterministic UID from recipe "
+                        + "content, no category-shared mutable state, no registry-order dependence.");
+        AUDITED_M34_NAMESPACES.put("irons_spellbooks",
+                "PR #32 audited; docs/investigation.md §4 bytecode inspection confirms immutable "
+                        + "SpellData/SpellSlot/SpellContainer value objects, supporting deterministic "
+                        + "UIDs and no hidden mutable state; no registry-order dependence.");
+        AUDITED_M34_NAMESPACES.put("silentgear",
+                "PR #32 audited member of the 13-namespace set; deterministic UID from recipe "
+                        + "content, no category-shared mutable state, no registry-order dependence.");
+        AUDITED_M34_NAMESPACES.put("generatorgalore",
+                "PR #32 audited member of the 13-namespace set; deterministic UID from recipe "
+                        + "content, no category-shared mutable state, no registry-order dependence.");
+        AUDITED_M34_NAMESPACES.put("industrialforegoing",
+                "PR #32 audited member of the 13-namespace set; deterministic UID from recipe "
+                        + "content, no category-shared mutable state, no registry-order dependence.");
+        AUDITED_M34_NAMESPACES.put("mekanism",
+                "PR #32 audited; the 24 gauge-based categories with lazy non-volatile EnumMap "
+                        + "overlayLookup (together with create:sequenced_assembly, the 25 unsafe "
+                        + "categories) are pre-seeded in BUILTIN_BLOCKED; remaining mekanism "
+                        + "categories passed the three criteria.");
+        AUDITED_M34_NAMESPACES.put("ae2",
+                "PR #32 audited member of the 13-namespace set; deterministic UID from recipe "
+                        + "content, no category-shared mutable state, no registry-order dependence.");
+        AUDITED_M34_NAMESPACES.put("enderio",
+                "PR #32 audited member of the 13-namespace set; deterministic UID from recipe "
+                        + "content, no category-shared mutable state, no registry-order dependence.");
+        AUDITED_M34_NAMESPACES.put("immersiveengineering",
+                "PR #32 audited member of the 13-namespace set; deterministic UID from recipe "
+                        + "content, no category-shared mutable state, no registry-order dependence.");
+    }
 
     @Test
     void reloadProfilerDefaultOff() {
@@ -30,5 +105,19 @@ class AtmMemOptConfigDefaultsTest {
                         + "silentgear,generatorgalore,industrialforegoing,mekanism,ae2,enderio,"
                         + "immersiveengineering",
                 AtmMemOptConfig.JEI_PARALLEL_CATEGORY_ALLOWLIST.getDefault());
+    }
+
+    @Test
+    void jeiParallelAllowlistDefaultHasThirteenJustifiedNamespaces() {
+        Set<String> defaults =
+                JeiParallelCategoryPolicy.parseNamespaces(AtmMemOptConfig.JEI_PARALLEL_CATEGORY_ALLOWLIST.getDefault());
+        assertEquals(13, defaults.size(),
+                "The audited M34 allowlist must stay at exactly 13 namespaces until a new "
+                        + "namespace passes the full static audit criteria.");
+        assertEquals(AUDITED_M34_NAMESPACES.keySet(), defaults);
+        for (Map.Entry<String, String> entry : AUDITED_M34_NAMESPACES.entrySet()) {
+            assertTrue(defaults.contains(entry.getKey()), "allowlist lost audited namespace " + entry.getKey());
+            assertFalse(entry.getValue().isBlank(), "missing audit justification for " + entry.getKey());
+        }
     }
 }
