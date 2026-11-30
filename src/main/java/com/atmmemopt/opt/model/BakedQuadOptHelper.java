@@ -38,7 +38,7 @@ public final class BakedQuadOptHelper {
     private static final LongAdder VERTEX_CAP_REJECTIONS = new LongAdder();
     private static final LongAdder QUAD_CAP_REJECTIONS = new LongAdder();
 
-    private static volatile int cachedMaxEntries = 65536;
+    private static volatile int cachedMaxEntries = 131072;
     private static volatile int cachedMaxQuadEntries = 65536;
     private static volatile boolean configLoaded = false;
 

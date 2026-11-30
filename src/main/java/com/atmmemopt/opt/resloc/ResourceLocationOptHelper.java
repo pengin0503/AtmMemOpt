@@ -31,7 +31,7 @@ public final class ResourceLocationOptHelper {
     /** Reusable lookup key so cache hits do not allocate a key per call. */
     private static final ThreadLocal<LookupKey> LOOKUP_KEY = ThreadLocal.withInitial(LookupKey::new);
 
-    private static volatile int cachedMaxEntries = 131072;
+    private static volatile int cachedMaxEntries = 262144;
     private static volatile int cachedMaxNamespaceEntries = 4096;
     private static volatile boolean configLoaded = false;
     private static volatile boolean conservativeCache = false;

@@ -78,4 +78,20 @@ class RecipeManagerMixinContractTest {
         assertTrue(foundWrapOperation,
                 "RecipeManagerMixin must use @WrapOperation on Codec.parse instead of replacing apply()");
     }
+
+    @Test
+    void atm10TunedCacheDefaultsStayInSyncWithSpec() {
+        org.junit.jupiter.api.Assertions.assertEquals(
+                131072, com.atmmemopt.config.AtmMemOptConfig.VOXEL_SHAPE_MAX_CACHE_ENTRIES.getDefault());
+        org.junit.jupiter.api.Assertions.assertEquals(
+                65536, com.atmmemopt.config.AtmMemOptConfig.VOXEL_SHAPE_DOUBLE_LIST_MAX_ENTRIES.getDefault());
+        org.junit.jupiter.api.Assertions.assertEquals(
+                32768, com.atmmemopt.config.AtmMemOptConfig.DISCRETE_SHAPE_MAX_CACHE_ENTRIES.getDefault());
+        org.junit.jupiter.api.Assertions.assertEquals(
+                262144, com.atmmemopt.config.AtmMemOptConfig.RESOURCE_LOCATION_MAX_CACHE_ENTRIES.getDefault());
+        org.junit.jupiter.api.Assertions.assertEquals(
+                131072, com.atmmemopt.config.AtmMemOptConfig.BAKED_QUAD_MAX_CACHE_ENTRIES.getDefault());
+        org.junit.jupiter.api.Assertions.assertEquals(
+                262144, com.atmmemopt.config.AtmMemOptConfig.JEI_TYPED_ITEM_STACK_MAX_CACHE_ENTRIES.getDefault());
+    }
 }
