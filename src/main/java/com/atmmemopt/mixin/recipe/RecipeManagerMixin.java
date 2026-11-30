@@ -4,11 +4,15 @@ import com.atmmemopt.AtmMemOpt;
 import com.atmmemopt.opt.startup.RecipeMemoizationHelper;
 import com.atmmemopt.opt.startup.RecipeMemoizationPolicy;
 import com.atmmemopt.opt.startup.RecipeParallelDecodeHelper;
-import com.google.common.collect.ImmutableMap;
-import com.google.common.collect.ImmutableMultimap;
+import com.atmmemopt.opt.startup.RecipePredecodeSession;
 import com.google.common.collect.Multimap;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParseException;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.mojang.serialization.Codec;
+import com.mojang.serialization.DataResult;
+import com.mojang.serialization.DynamicOps;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
@@ -20,10 +24,9 @@ import net.minecraft.world.item.crafting.RecipeHolder;
 import net.minecraft.world.item.crafting.RecipeManager;
 import net.minecraft.world.item.crafting.RecipeType;
 import net.neoforged.neoforge.common.conditions.WithConditions;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -36,78 +39,160 @@ import java.util.Optional;
 import java.util.concurrent.Callable;
 
 /**
- * Modules 32 + 35: a single HEAD injector into vanilla {@code RecipeManager.apply} with two
- * bodies sharing the same sequential assembly loop.
+ * Modules 32 + 35: non-cancelling pre-decode + codec-parse substitution in vanilla
+ * {@code RecipeManager.apply}.
  *
- * M32 parallelizes ONLY the per-resource DFU decode; M35 memoizes those decode results in-JVM.
- * Lookup happens on the calling thread before decode, so both the parallel path and the
- * sequential fallback path are covered. Before parallel dispatch, the shared ConditionContext's
- * tag cache is warmed on the calling thread: its unsynchronized lazy init races with worker-side
- * condition evaluation, so completing it up front (and publishing it via executor submission)
- * lets every worker see the full tag map. If warm-up fails, the whole apply decodes sequentially.
- * Empty worker results (the vanilla condition-skip marker) are re-verified once on the calling
- * thread to recover recipes silently lost to any other worker-side misjudgment.
- * Results are always consumed in original entry order,
- * with vanilla builder/order/error semantics; when both modules are disabled the injector
- * returns immediately and the exact vanilla method runs.
+ * <p>Priority 2000 ensures our {@code @At("HEAD")} runs AFTER every other mod's HEAD hook
+ * (BotanyPots 1000, SuperMartijn642CoreLib 1000, KubeJS Tweaks 1098, AlmostUnified 1099,
+ * Deimos 1100, KubeJS 1100), so we decode the exact post-KubeJS / post-AlmostUnified recipe
+ * map after KubeJS has bound its tags.
  *
- * Target is the typed {@code apply(Map, ResourceManager, ProfilerFiller)} overload, not the
- * synthetic erased bridge (the bridge forwards to the typed method).
+ * <p>Critically, we NEVER call {@code ci.cancel()}. Vanilla {@code RecipeManager.apply} runs
+ * to completion, so every mid-method and tail mixin in the modpack (Cucumber, owo-lib
+ * remainders, EnderIO AlloySmelter inheritance, Universal Sawmill recipe generation, KubeJS
+ * TAIL, AlmostUnified TAIL, Bookshelf RETURN, ModernFix error shortening) executes normally.
+ * Inside the vanilla loop, only {@code Recipe.CONDITIONAL_CODEC.parse(...)} is wrapped to
+ * serve the pre-decoded {@link DataResult} (or rethrow the exact decode exception inside
+ * vanilla's try/catch).
  */
-@Mixin(RecipeManager.class)
+@Mixin(value = RecipeManager.class, priority = 2000)
 public abstract class RecipeManagerMixin {
-    /** Same logger name as the vanilla RecipeManager LOGGER (LogUtils.getLogger()). */
-    private static final Logger LOGGER = LoggerFactory.getLogger(RecipeManager.class);
+    @Unique
+    private static final String APPLY_METHOD =
+            "apply(Ljava/util/Map;Lnet/minecraft/server/packs/resources/ResourceManager;"
+                    + "Lnet/minecraft/util/profiling/ProfilerFiller;)V";
+
+    @Unique
+    private static final ThreadLocal<RecipePredecodeSession<Optional<WithConditions<Recipe<?>>>>>
+            ATMMEMOPT$ACTIVE_PREDECODE = new ThreadLocal<>();
 
     /** Vanilla field: the same lookup provider used by makeConditionalOps() (tags included). */
     @Shadow
     private HolderLookup.Provider registries;
 
-    @Inject(
-            method = "apply(Ljava/util/Map;Lnet/minecraft/server/packs/resources/ResourceManager;Lnet/minecraft/util/profiling/ProfilerFiller;)V",
-            at = @At("HEAD"),
-            cancellable = true,
-            require = 0
-    )
-    private void atmmemopt$applyWithParallelDecode(
+    @Shadow
+    private Multimap<RecipeType<?>, RecipeHolder<?>> byType;
+
+    @Shadow
+    private Map<ResourceLocation, RecipeHolder<?>> byName;
+
+    @Inject(method = APPLY_METHOD, at = @At("HEAD"), require = 0)
+    private void atmmemopt$predecodeApply(
             Map<ResourceLocation, JsonElement> object,
             ResourceManager resourceManager,
             ProfilerFiller profiler,
             CallbackInfo ci
     ) {
+        // Clear any stale session left by an uncaught Error in an earlier apply.
+        ATMMEMOPT$ACTIVE_PREDECODE.remove();
+
         boolean memo = RecipeMemoizationHelper.isEnabled();
+        boolean parallelConfig = RecipeParallelDecodeHelper.isParallelEnabled();
         boolean largeEnough = RecipeParallelDecodeHelper.shouldUseParallel(object.size());
         // Preserve M32's guarantee: small recipe sets always use the exact vanilla path,
         // even when M35 is enabled.
-        if (!largeEnough || (!memo && !RecipeParallelDecodeHelper.isParallelEnabled())) {
+        if (!largeEnough || (!memo && !parallelConfig)) {
             return;
         }
-        boolean parallel = RecipeParallelDecodeHelper.isParallelEnabled() && largeEnough;
-        ci.cancel();
-        atmmemopt$applyBody(object, resourceManager, memo, parallel);
+        boolean parallelEnabled = parallelConfig && largeEnough;
+        RecipePredecodeSession<Optional<WithConditions<Recipe<?>>>> session =
+                atmmemopt$buildPredecodeSession(object, resourceManager, memo, parallelEnabled);
+        ATMMEMOPT$ACTIVE_PREDECODE.set(session);
     }
 
-    private void atmmemopt$applyBody(
+    @SuppressWarnings("unchecked")
+    @WrapOperation(
+            method = APPLY_METHOD,
+            at = @At(
+                    value = "INVOKE",
+                    target = "Lcom/mojang/serialization/Codec;parse(Lcom/mojang/serialization/DynamicOps;Ljava/lang/Object;)Lcom/mojang/serialization/DataResult;"
+            ),
+            require = 0
+    )
+    private <T> DataResult<T> atmmemopt$usePredecodedRecipe(
+            Codec<T> codec,
+            DynamicOps<Object> ops,
+            Object input,
+            Operation<DataResult<T>> original
+    ) {
+        RecipePredecodeSession<Optional<WithConditions<Recipe<?>>>> session = ATMMEMOPT$ACTIVE_PREDECODE.get();
+        if (session == null) {
+            return original.call(codec, ops, input);
+        }
+        RecipeParallelDecodeHelper.Attempt<Optional<WithConditions<Recipe<?>>>> attempt =
+                session.pollIfMatches(input);
+        if (attempt == null) {
+            // Fail closed: if another mod mutated the map or order diverged, decode live.
+            return original.call(codec, ops, input);
+        }
+        Throwable decodeError = attempt.error;
+        if (decodeError != null) {
+            if (decodeError instanceof RuntimeException runtime) {
+                throw runtime;
+            }
+            if (decodeError instanceof Error error) {
+                throw error;
+            }
+            throw new RuntimeException(decodeError);
+        }
+        return (DataResult<T>) DataResult.success(attempt.value);
+    }
+
+    @Inject(method = APPLY_METHOD, at = @At("RETURN"), require = 0)
+    private void atmmemopt$finishPredecodeApply(
+            Map<ResourceLocation, JsonElement> object,
+            ResourceManager resourceManager,
+            ProfilerFiller profiler,
+            CallbackInfo ci
+    ) {
+        RecipePredecodeSession<Optional<WithConditions<Recipe<?>>>> session = ATMMEMOPT$ACTIVE_PREDECODE.get();
+        if (session == null) {
+            return;
+        }
+        ATMMEMOPT$ACTIVE_PREDECODE.remove();
+
+        Map<ResourceLocation, RecipeHolder<?>> finalByName = this.byName;
+        List<String> loadedIds = new ArrayList<>(finalByName != null ? finalByName.size() : 0);
+        if (finalByName != null) {
+            for (ResourceLocation id : finalByName.keySet()) {
+                loadedIds.add(id.toString());
+            }
+        }
+        int finalLoaded = this.byType != null ? this.byType.size() : loadedIds.size();
+
+        RecipeParallelDecodeHelper.recordApply(loadedIds, session.parallelUsed(), session.fallbackRetries());
+        // Identical for memo ON/OFF: lets /atmmemopt status compare recipe collections.
+        RecipeMemoizationHelper.recordFingerprint(session.fingerprintLines());
+        AtmMemOpt.LOGGER.info(
+                "[AtmMemOpt] M32/M35 apply: inputs={} predecoded={} finalLoaded={} workerEmpties={} recovered={} "
+                        + "confirmedSkips={} fallbackRetries={} blocklistedTypes={} liveFallbacks={}",
+                session.inputCount(), session.predecodedLoaded(), finalLoaded,
+                RecipeParallelDecodeHelper.getLastWorkerEmpties(),
+                RecipeParallelDecodeHelper.getLastRecovered(),
+                RecipeParallelDecodeHelper.getLastConfirmedSkips(),
+                session.fallbackRetries(), RecipeParallelDecodeHelper.getLearnedBlocklistSize(),
+                session.liveFallbacks());
+    }
+
+    @Unique
+    @SuppressWarnings("unchecked")
+    private RecipePredecodeSession<Optional<WithConditions<Recipe<?>>>> atmmemopt$buildPredecodeSession(
             Map<ResourceLocation, JsonElement> object,
             ResourceManager resourceManager,
             boolean memoEnabled,
             boolean parallelEnabled
     ) {
-        RecipeManagerAccessor accessor = (RecipeManagerAccessor) (Object) this;
-        accessor.atmmemopt$setHasErrors(false);
+        RegistryOps<JsonElement> registryops =
+                ((ContextAwareReloadListenerInvoker) (Object) this).atmmemopt$makeConditionalOps();
 
-        ImmutableMultimap.Builder<RecipeType<?>, RecipeHolder<?>> builder = ImmutableMultimap.builder();
-        ImmutableMap.Builder<ResourceLocation, RecipeHolder<?>> builder1 = ImmutableMap.builder();
-        RegistryOps<JsonElement> registryops = ((ContextAwareReloadListenerInvoker) (Object) this).atmmemopt$makeConditionalOps();
-
-        // Global key computation happens on the main thread before any decode. A null key
+        // Global key computation happens on the calling thread before any decode. A null key
         // (unknown tags/scripts/etc.) means "decode everything fresh, cache nothing".
         String globalKey = memoEnabled ? RecipeMemoizationHelper.globalKey(this.registries, resourceManager) : null;
         boolean useMemo = RecipeMemoizationPolicy.canMemoize(
                 object.size(), RecipeMemoizationHelper.getMaxEntries(), globalKey != null);
 
         List<String> fingerprintLines = new ArrayList<>(object.size());
-        List<ResourceLocation> ids = new ArrayList<>(object.size());
+        List<Object> expectedInputs = new ArrayList<>(object.size());
         List<RecipeParallelDecodeHelper.Input<Optional<WithConditions<Recipe<?>>>>> inputs =
                 new ArrayList<>(object.size());
         List<String> memoKeys = new ArrayList<>(object.size());
@@ -123,7 +208,7 @@ public abstract class RecipeManagerMixin {
             }
             JsonElement json = entry.getValue();
             String id = resourcelocation.toString();
-            ids.add(resourcelocation);
+            expectedInputs.add(json);
             String jsonText = json == null ? "<null>" : json.toString();
             fingerprintLines.add(id + "\u0000" + jsonText);
 
@@ -161,19 +246,17 @@ public abstract class RecipeManagerMixin {
             }
         }
 
-        // Optional.empty() is the vanilla "conditions not met" skip marker. A worker that
-        // misjudges lazily-initialized thread-sensitive state returns this silently instead of
-        // throwing, so re-verify every worker-produced empty on the calling thread. The final
-        // attempt values (possibly recovered) are what the memo store and assembly loop read.
         List<RecipeParallelDecodeHelper.Attempt<Optional<WithConditions<Recipe<?>>>>> attempts =
                 RecipeParallelDecodeHelper.decodeAll(inputs, useParallel, value -> value.isEmpty());
 
-        List<String> loadedIds = new ArrayList<>(ids.size());
+        int count = expectedInputs.size();
+        RecipeParallelDecodeHelper.Attempt<Optional<WithConditions<Recipe<?>>>>[] aligned =
+                new RecipeParallelDecodeHelper.Attempt[count];
         boolean parallelUsed = false;
         int fallbackRetries = 0;
+        int predecodedLoaded = 0;
         int miss = 0;
-        for (int i = 0; i < ids.size(); i++) {
-            ResourceLocation resourcelocation = ids.get(i);
+        for (int i = 0; i < count; i++) {
             RecipeParallelDecodeHelper.Attempt<Optional<WithConditions<Recipe<?>>>> attempt = cached.get(i);
             if (attempt == null) {
                 attempt = attempts.get(miss++);
@@ -189,50 +272,24 @@ public abstract class RecipeManagerMixin {
             if (attempt.fallbackRetry) {
                 fallbackRetries++;
             }
-            try {
-                Throwable decodeError = attempt.error;
-                if (decodeError != null) {
-                    // Vanilla throws these from the codec parse inside the same try block.
-                    if (decodeError instanceof RuntimeException runtime) {
-                        throw runtime;
-                    }
-                    if (decodeError instanceof Error error) {
-                        throw error;
-                    }
-                    throw new RuntimeException(decodeError);
-                }
-                attempt.value.ifPresentOrElse(r -> {
-                    Recipe<?> recipe = r.carrier();
-                    RecipeHolder<?> recipeholder = new RecipeHolder<>(resourcelocation, recipe);
-                    builder.put(recipe.getType(), recipeholder);
-                    builder1.put(resourcelocation, recipeholder);
-                    loadedIds.add(resourcelocation.toString());
-                }, () -> LOGGER.debug("Skipping loading recipe {} as its conditions were not met", resourcelocation));
-            } catch (IllegalArgumentException | JsonParseException jsonparseexception) {
-                LOGGER.error("Parsing error loading recipe {}", resourcelocation, jsonparseexception);
+            if (attempt.error == null && attempt.value != null && attempt.value.isPresent()) {
+                predecodedLoaded++;
             }
+            aligned[i] = attempt;
         }
 
-        Multimap<RecipeType<?>, RecipeHolder<?>> byType = builder.build();
-        Map<ResourceLocation, RecipeHolder<?>> byName = builder1.build();
-        accessor.atmmemopt$setByType(byType);
-        accessor.atmmemopt$setByName(byName);
-        LOGGER.info("Loaded {} recipes", byType.size());
-        RecipeParallelDecodeHelper.recordApply(loadedIds, parallelUsed, fallbackRetries);
-        // Identical for memo ON/OFF: lets /atmmemopt status compare recipe collections.
-        RecipeMemoizationHelper.recordFingerprint(fingerprintLines);
-        // One INFO line per replaced-body apply so latest.log alone can verify the fix.
-        AtmMemOpt.LOGGER.info(
-                "[AtmMemOpt] M32/M35 apply: inputs={} loaded={} workerEmpties={} recovered={} "
-                        + "confirmedSkips={} fallbackRetries={} blocklistedTypes={}",
-                ids.size(), loadedIds.size(),
-                RecipeParallelDecodeHelper.getLastWorkerEmpties(),
-                RecipeParallelDecodeHelper.getLastRecovered(),
-                RecipeParallelDecodeHelper.getLastConfirmedSkips(),
-                fallbackRetries, RecipeParallelDecodeHelper.getLearnedBlocklistSize());
+        return new RecipePredecodeSession<>(
+                expectedInputs.toArray(new Object[0]),
+                aligned,
+                fingerprintLines,
+                parallelUsed,
+                fallbackRetries,
+                predecodedLoaded
+        );
     }
 
     /** Cheap, non-decoding read of the recipe serializer id used by the blocklist. */
+    @Unique
     private static String atmmemopt$serializerType(JsonElement json) {
         try {
             if (json != null && json.isJsonObject()) {
