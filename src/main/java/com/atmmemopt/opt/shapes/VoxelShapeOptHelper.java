@@ -73,10 +73,10 @@ public final class VoxelShapeOptHelper {
     private static final LongAdder CUBE_SKIPPED = new LongAdder();
     private static final LongAdder EVICTIONS = new LongAdder();
 
-    private static volatile int cachedMaxShapeEntries = 65536;
-    private static volatile int cachedMaxDoubleListEntries = 32768;
+    private static volatile int cachedMaxShapeEntries = 131072;
+    private static volatile int cachedMaxDoubleListEntries = 65536;
     private static volatile int cachedCoordListMaxLength = 4096;
-    private static volatile int cachedMaxDiscreteEntries = 16384;
+    private static volatile int cachedMaxDiscreteEntries = 32768;
     private static volatile boolean cubeInternEnabled = true;
     private static volatile boolean configLoaded = false;
 

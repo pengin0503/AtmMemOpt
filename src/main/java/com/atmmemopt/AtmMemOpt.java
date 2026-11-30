@@ -113,8 +113,11 @@ public class AtmMemOpt {
             ItemEnchantmentsOptHelper.clearCache();
             DataComponentPatchOptHelper.clearCache();
             TagEntryOptHelper.clearCache();
-            // M35: tag content feeds condition evaluation; stale holders must not survive.
-            RecipeMemoizationHelper.clearCache();
+            // M35: do NOT clear here — TagsUpdatedEvent fires immediately after RecipeManager.apply()
+            // during world load and client sync, which previously wiped all ~73k newly stored entries
+            // before they could ever hit on /reload. RecipeMemoizationHelper.globalKey() already hashes
+            // every tag in every registry and auto-invalidates whenever any tag actually changes;
+            // world exit (ServerStoppedEvent / LoggingOut) and MemoryPressureGuard still clear M35.
             if (FMLEnvironment.dist == Dist.CLIENT) {
                 JeiTypedItemStackOptHelper.clearCache();
                 JeiFuelRecipeCacheHelper.clearCache();
