@@ -313,8 +313,7 @@ class RecipeParallelDecodeHelperTest {
     }
 
     @Test
-    void sequentialReVerificationFailureBecomesAnErrorAttempt() {
-        RecipeParallelDecodeHelper.resetDiag();
+    void sequentialReVerificationFailureBecomesAnErrorAttempt() {        RecipeParallelDecodeHelper.resetDiag();
         IllegalArgumentException sequentialError = new IllegalArgumentException("re-verification failed");
         RecipeParallelDecodeHelper.Input<Optional<Integer>> emptyOnWorker =
                 new RecipeParallelDecodeHelper.Input<>("atmmemopt_test:reverify_throws", null, () -> {
@@ -336,5 +335,41 @@ class RecipeParallelDecodeHelperTest {
         assertEquals(1, RecipeParallelDecodeHelper.getLastWorkerEmpties());
         assertEquals(0, RecipeParallelDecodeHelper.getLastRecovered());
         assertEquals(0, RecipeParallelDecodeHelper.getLastConfirmedSkips());
+    }
+
+    @Test
+    void nullWorkerResultSkipsReVerificationWithoutThrowing() {
+        RecipeParallelDecodeHelper.resetDiag();
+        RecipeParallelDecodeHelper.Input<Optional<Integer>> nullResult =
+                new RecipeParallelDecodeHelper.Input<>("atmmemopt_test:null_result", null, () -> null);
+
+        List<RecipeParallelDecodeHelper.Attempt<Optional<Integer>>> attempts =
+                RecipeParallelDecodeHelper.decodeAll(List.of(nullResult), true, value -> isEmpty(value));
+
+        assertEquals(1, attempts.size());
+        assertNull(attempts.get(0).value);
+        assertNull(attempts.get(0).error);
+        assertTrue(attempts.get(0).parallelAttempted);
+        assertEquals(0, RecipeParallelDecodeHelper.getLastWorkerEmpties());
+        assertEquals(0, RecipeParallelDecodeHelper.getLastRecovered());
+    }
+
+    @Test
+    void nullSequentialReVerificationResultKeepsOriginalEmpty() {
+        RecipeParallelDecodeHelper.resetDiag();
+        RecipeParallelDecodeHelper.Input<Optional<Integer>> emptyThenNull =
+                new RecipeParallelDecodeHelper.Input<>("atmmemopt_test:reverify_null", null,
+                        () -> onWorker() ? Optional.empty() : null);
+
+        List<RecipeParallelDecodeHelper.Attempt<Optional<Integer>>> attempts =
+                RecipeParallelDecodeHelper.decodeAll(List.of(emptyThenNull), true, value -> isEmpty(value));
+
+        assertEquals(1, attempts.size());
+        assertEquals(Optional.empty(), attempts.get(0).value);
+        assertNull(attempts.get(0).error);
+        assertFalse(attempts.get(0).recoveredFromEmpty);
+        assertEquals(1, RecipeParallelDecodeHelper.getLastWorkerEmpties());
+        assertEquals(0, RecipeParallelDecodeHelper.getLastRecovered());
+        assertEquals(1, RecipeParallelDecodeHelper.getLastConfirmedSkips());
     }
 }

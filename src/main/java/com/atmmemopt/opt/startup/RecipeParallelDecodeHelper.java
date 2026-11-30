@@ -293,7 +293,8 @@ public final class RecipeParallelDecodeHelper {
         int confirmedSkips = 0;
         for (int i = 0; i < attempts.size(); i++) {
             Attempt<T> attempt = attempts.get(i);
-            if (!attempt.parallelAttempted || attempt.error != null || !isEmptyResult.test(attempt.value)) {
+            if (!attempt.parallelAttempted || attempt.error != null || attempt.value == null
+                    || !isEmptyResult.test(attempt.value)) {
                 continue;
             }
             workerEmpties++;
@@ -302,8 +303,9 @@ public final class RecipeParallelDecodeHelper {
             if (sequential.error != null) {
                 // Let the mixin's vanilla-identical error handling log the parsing error.
                 attempts.set(i, new Attempt<>(null, sequential.error, true, false, false));
-            } else if (isEmptyResult.test(sequential.value)) {
-                // Genuine condition skip: keep the empty result, no recovery.
+            } else if (sequential.value == null || isEmptyResult.test(sequential.value)) {
+                // Genuine condition skip: keep the original empty result, no recovery.
+                // A null sequential decode is discarded the same way (never stored).
                 confirmedSkips++;
             } else {
                 recovered++;
