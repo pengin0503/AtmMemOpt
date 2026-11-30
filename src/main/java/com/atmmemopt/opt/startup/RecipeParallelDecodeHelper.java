@@ -14,6 +14,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Predicate;
 
 /**
  * Module 32: bounded parallel execution of vanilla recipe-listener decode tasks.
@@ -29,7 +30,11 @@ import java.util.concurrent.atomic.AtomicLong;
  *   configured {@code parallelRecipeDecodeBlocklist}) only when that retry succeeds: a retry
  *   that fails too is a deterministic decode error, not evidence of thread-unsafety;
  * - fatal JVM errors (OOM / ThreadDeath / LinkageError) are never retried or learned;
- * - small recipe sets skip the pool entirely and use the exact vanilla path.
+ * - small recipe sets skip the pool entirely and use the exact vanilla path;
+ * - when the caller supplies an emptiness predicate, a worker's empty result (e.g. an
+ *   Optional.empty() from misjudged conditions) is re-run once on the calling thread: thread-
+ *   sensitive state can silently turn a real recipe into a condition skip without throwing,
+ *   which the exception-driven fallback retry cannot detect.
  */
 public final class RecipeParallelDecodeHelper {
     /** One recipe decode unit; {@code serializerType} may be null when the JSON has no type. */
@@ -53,17 +58,21 @@ public final class RecipeParallelDecodeHelper {
         public final boolean parallelAttempted;
         /** True when a worker failure was retried on the calling thread. */
         public final boolean fallbackRetry;
+        /** True when a worker's empty result was replaced by a sequential non-empty result. */
+        public final boolean recoveredFromEmpty;
 
-        private Attempt(T value, Throwable error, boolean parallelAttempted, boolean fallbackRetry) {
+        private Attempt(T value, Throwable error, boolean parallelAttempted, boolean fallbackRetry,
+                boolean recoveredFromEmpty) {
             this.value = value;
             this.error = error;
             this.parallelAttempted = parallelAttempted;
             this.fallbackRetry = fallbackRetry;
+            this.recoveredFromEmpty = recoveredFromEmpty;
         }
 
         /** Module 35: a value served from the memo cache needs no decoder invocation. */
         public static <T> Attempt<T> cached(T value) {
-            return new Attempt<>(value, null, false, false);
+            return new Attempt<>(value, null, false, false, false);
         }
     }
 
@@ -72,6 +81,9 @@ public final class RecipeParallelDecodeHelper {
     private static final AtomicLong LAST_RECIPE_COUNT = new AtomicLong();
     private static final AtomicLong LAST_FALLBACK_RETRIES = new AtomicLong();
     private static final AtomicLong TOTAL_FALLBACK_RETRIES = new AtomicLong();
+    private static final AtomicLong LAST_WORKER_EMPTIES = new AtomicLong();
+    private static final AtomicLong LAST_RECOVERED = new AtomicLong();
+    private static final AtomicLong LAST_CONFIRMED_SKIPS = new AtomicLong();
     private static volatile String lastFingerprint = "0";
     private static volatile String lastParallel = "skipped";
     private static final Set<String> LEARNED_BLOCKLIST = ConcurrentHashMap.newKeySet();
@@ -119,13 +131,27 @@ public final class RecipeParallelDecodeHelper {
         return RecipeParallelDecodePolicy.isBlocklisted(serializerType, configuredBlocklist, LEARNED_BLOCKLIST);
     }
 
+    /** Decodes all inputs with no emptiness re-verification (historical behavior). */
+    public static <T> List<Attempt<T>> decodeAll(List<Input<T>> inputs, boolean parallel) {
+        return decodeAll(inputs, parallel, null);
+    }
+
     /**
      * Decodes all inputs, preserving input order. Workers are daemon threads named
      * {@code AtmMemOpt-RecipeDecode-N}, bounded by min(availableProcessors, 8); the
      * common ForkJoinPool is never used. The pool is created only when the parallel path
      * is actually taken and is shut down in a finally block.
+     *
+     * @param isEmptyResult nullable predicate recognizing a "no recipe" value; when non-null,
+     *        every empty result produced on a worker with no error is re-run once on the calling
+     *        thread before this method returns (silent condition misjudgments never throw, so the
+     *        exception-driven fallback retry cannot see them)
      */
-    public static <T> List<Attempt<T>> decodeAll(List<Input<T>> inputs, boolean parallel) {
+    public static <T> List<Attempt<T>> decodeAll(List<Input<T>> inputs, boolean parallel,
+            Predicate<T> isEmptyResult) {
+        LAST_WORKER_EMPTIES.set(0);
+        LAST_RECOVERED.set(0);
+        LAST_CONFIRMED_SKIPS.set(0);
         List<Attempt<T>> attempts = new ArrayList<>(inputs.size());
         if (inputs.isEmpty()) {
             return attempts;
@@ -168,7 +194,7 @@ public final class RecipeParallelDecodeHelper {
                 if (interrupted || Thread.currentThread().isInterrupted()) {
                     interrupted = true;
                     attempts.add(new Attempt<>(null,
-                            new InterruptedException("Parallel decode interrupted"), false, false));
+                            new InterruptedException("Parallel decode interrupted"), false, false, false));
                     continue;
                 }
                 Future<T> future = futures.get(i);
@@ -191,10 +217,10 @@ public final class RecipeParallelDecodeHelper {
                     error = cancelled;
                 }
                 if (error == null) {
-                    attempts.add(new Attempt<>(value, null, true, false));
+                    attempts.add(new Attempt<>(value, null, true, false, false));
                 } else if (isFatal(error) || error instanceof InterruptedException) {
                     // Fatal JVM errors and caller interruption are not serializer failures.
-                    attempts.add(new Attempt<>(null, error, true, false));
+                    attempts.add(new Attempt<>(null, error, true, false, false));
                 } else {
                     // Worker failure: retry on this thread FIRST. A broken recipe (old JSON
                     // format, missing mod reference, typo) fails the same way sequentially;
@@ -248,14 +274,52 @@ public final class RecipeParallelDecodeHelper {
                 Thread.currentThread().interrupt();
             }
         }
+        if (isEmptyResult != null) {
+            reverifyEmptyWorkerResults(inputs, attempts, isEmptyResult);
+        }
         return attempts;
+    }
+
+    /**
+     * Second correctness net: a worker can return an empty result instead of throwing when
+     * lazily-initialized, thread-sensitive state is misjudged during decode. Re-run exactly
+     * those attempts on the calling thread; errors, sequential attempts, blocklisted entries
+     * and memo hits never reach this method.
+     */
+    private static <T> void reverifyEmptyWorkerResults(
+            List<Input<T>> inputs, List<Attempt<T>> attempts, Predicate<T> isEmptyResult) {
+        int workerEmpties = 0;
+        int recovered = 0;
+        int confirmedSkips = 0;
+        for (int i = 0; i < attempts.size(); i++) {
+            Attempt<T> attempt = attempts.get(i);
+            if (!attempt.parallelAttempted || attempt.error != null || !isEmptyResult.test(attempt.value)) {
+                continue;
+            }
+            workerEmpties++;
+            // One sequential decode, on this thread, for exactly this input.
+            Attempt<T> sequential = runSequentially(inputs.get(i), false);
+            if (sequential.error != null) {
+                // Let the mixin's vanilla-identical error handling log the parsing error.
+                attempts.set(i, new Attempt<>(null, sequential.error, true, false, false));
+            } else if (isEmptyResult.test(sequential.value)) {
+                // Genuine condition skip: keep the empty result, no recovery.
+                confirmedSkips++;
+            } else {
+                recovered++;
+                attempts.set(i, new Attempt<>(sequential.value, null, true, false, true));
+            }
+        }
+        LAST_WORKER_EMPTIES.set(workerEmpties);
+        LAST_RECOVERED.set(recovered);
+        LAST_CONFIRMED_SKIPS.set(confirmedSkips);
     }
 
     private static <T> Attempt<T> runSequentially(Input<T> input, boolean fallbackRetry) {
         try {
-            return new Attempt<>(input.decoder.call(), null, false, fallbackRetry);
+            return new Attempt<>(input.decoder.call(), null, false, fallbackRetry, false);
         } catch (Throwable t) {
-            return new Attempt<>(null, t, false, fallbackRetry);
+            return new Attempt<>(null, t, false, fallbackRetry, false);
         }
     }
 
@@ -286,9 +350,9 @@ public final class RecipeParallelDecodeHelper {
     /** Last-apply diagnostics, also shown in /atmmemopt status. */
     public static String status() {
         return String.format(
-                "M32 recipes=%d fp=%s parallel=%s fallbackRetries=%d blocklistedTypes=%d",
+                "M32 recipes=%d fp=%s parallel=%s fallbackRetries=%d blocklistedTypes=%d recovered=%d",
                 LAST_RECIPE_COUNT.get(), lastFingerprint, lastParallel,
-                LAST_FALLBACK_RETRIES.get(), LEARNED_BLOCKLIST.size()
+                LAST_FALLBACK_RETRIES.get(), LEARNED_BLOCKLIST.size(), LAST_RECOVERED.get()
         );
     }
 
@@ -300,10 +364,28 @@ public final class RecipeParallelDecodeHelper {
         return TOTAL_FALLBACK_RETRIES.get();
     }
 
+    /** Worker-produced empty results seen in the last decodeAll call. */
+    public static long getLastWorkerEmpties() {
+        return LAST_WORKER_EMPTIES.get();
+    }
+
+    /** Empty worker results re-decoded successfully on the calling thread in the last decodeAll call. */
+    public static long getLastRecovered() {
+        return LAST_RECOVERED.get();
+    }
+
+    /** Empty worker results confirmed empty by the sequential re-verification. */
+    public static long getLastConfirmedSkips() {
+        return LAST_CONFIRMED_SKIPS.get();
+    }
+
     /** Resets the displayed per-apply counters only; the learned blocklist is safety state and persists. */
     public static void resetDiag() {
         LAST_RECIPE_COUNT.set(0);
         LAST_FALLBACK_RETRIES.set(0);
+        LAST_WORKER_EMPTIES.set(0);
+        LAST_RECOVERED.set(0);
+        LAST_CONFIRMED_SKIPS.set(0);
         lastFingerprint = "0";
         lastParallel = "skipped";
     }

@@ -45,6 +45,8 @@ import java.util.concurrent.Callable;
  * tag cache is warmed on the calling thread: its unsynchronized lazy init races with worker-side
  * condition evaluation, so completing it up front (and publishing it via executor submission)
  * lets every worker see the full tag map. If warm-up fails, the whole apply decodes sequentially.
+ * Empty worker results (the vanilla condition-skip marker) are re-verified once on the calling
+ * thread to recover recipes silently lost to any other worker-side misjudgment.
  * Results are always consumed in original entry order,
  * with vanilla builder/order/error semantics; when both modules are disabled the injector
  * returns immediately and the exact vanilla method runs.
@@ -159,8 +161,12 @@ public abstract class RecipeManagerMixin {
             }
         }
 
+        // Optional.empty() is the vanilla "conditions not met" skip marker. A worker that
+        // misjudges lazily-initialized thread-sensitive state returns this silently instead of
+        // throwing, so re-verify every worker-produced empty on the calling thread. The final
+        // attempt values (possibly recovered) are what the memo store and assembly loop read.
         List<RecipeParallelDecodeHelper.Attempt<Optional<WithConditions<Recipe<?>>>>> attempts =
-                RecipeParallelDecodeHelper.decodeAll(inputs, useParallel);
+                RecipeParallelDecodeHelper.decodeAll(inputs, useParallel, value -> value.isEmpty());
 
         List<String> loadedIds = new ArrayList<>(ids.size());
         boolean parallelUsed = false;
@@ -215,6 +221,15 @@ public abstract class RecipeManagerMixin {
         RecipeParallelDecodeHelper.recordApply(loadedIds, parallelUsed, fallbackRetries);
         // Identical for memo ON/OFF: lets /atmmemopt status compare recipe collections.
         RecipeMemoizationHelper.recordFingerprint(fingerprintLines);
+        // One INFO line per replaced-body apply so latest.log alone can verify the fix.
+        AtmMemOpt.LOGGER.info(
+                "[AtmMemOpt] M32/M35 apply: inputs={} loaded={} workerEmpties={} recovered={} "
+                        + "confirmedSkips={} fallbackRetries={} blocklistedTypes={}",
+                ids.size(), loadedIds.size(),
+                RecipeParallelDecodeHelper.getLastWorkerEmpties(),
+                RecipeParallelDecodeHelper.getLastRecovered(),
+                RecipeParallelDecodeHelper.getLastConfirmedSkips(),
+                fallbackRetries, RecipeParallelDecodeHelper.getLearnedBlocklistSize());
     }
 
     /** Cheap, non-decoding read of the recipe serializer id used by the blocklist. */

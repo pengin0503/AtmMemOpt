@@ -4,7 +4,9 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -18,6 +20,15 @@ class RecipeParallelDecodeHelperTest {
 
     private static RecipeParallelDecodeHelper.Input<Integer> valueInput(int value) {
         return new RecipeParallelDecodeHelper.Input<>("test:recipe_" + value, null, () -> value);
+    }
+
+    /** Mirrors the production predicate: Optional.empty() is the vanilla condition-skip marker. */
+    private static boolean isEmpty(Optional<Integer> value) {
+        return value.isEmpty();
+    }
+
+    private static boolean onWorker() {
+        return Thread.currentThread().getName().startsWith("AtmMemOpt-RecipeDecode");
     }
 
     @Test
@@ -177,5 +188,153 @@ class RecipeParallelDecodeHelperTest {
         assertEquals("later", laterAttempts.get(0).value);
         assertTrue(laterAttempts.get(0).parallelAttempted);
         assertTrue(ranOnWorker.get().startsWith("AtmMemOpt-RecipeDecode-"));
+    }
+
+    @Test
+    void workerSideEmptyOptionalIsRecoveredBySequentialReVerification() {
+        RecipeParallelDecodeHelper.resetDiag();
+        int count = 16; // enough inputs to take the worker path; decodeAll takes the flag directly
+        List<RecipeParallelDecodeHelper.Input<Optional<Integer>>> inputs = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            int value = i;
+            inputs.add(new RecipeParallelDecodeHelper.Input<>(
+                    "atmmemopt_test:worker_empty_" + i, null,
+                    () -> onWorker() ? Optional.empty() : Optional.of(value)));
+        }
+
+        List<RecipeParallelDecodeHelper.Attempt<Optional<Integer>>> attempts =
+                RecipeParallelDecodeHelper.decodeAll(inputs, true, value -> isEmpty(value));
+
+        assertEquals(count, attempts.size());
+        for (int i = 0; i < count; i++) {
+            RecipeParallelDecodeHelper.Attempt<Optional<Integer>> attempt = attempts.get(i);
+            assertNull(attempt.error);
+            assertTrue(attempt.value.isPresent(), "silently dropped recipe " + i + " must be recovered");
+            assertEquals(i, attempt.value.get());
+            assertTrue(attempt.parallelAttempted);
+            assertFalse(attempt.fallbackRetry);
+            assertTrue(attempt.recoveredFromEmpty);
+        }
+        assertEquals(count, RecipeParallelDecodeHelper.getLastWorkerEmpties());
+        assertEquals(count, RecipeParallelDecodeHelper.getLastRecovered());
+        assertEquals(0, RecipeParallelDecodeHelper.getLastConfirmedSkips());
+        assertTrue(RecipeParallelDecodeHelper.status().contains("recovered=" + count));
+    }
+
+    @Test
+    void genuineEmptyResultIsDecodedTwiceInParallelAndOnceSequentially() {
+        RecipeParallelDecodeHelper.resetDiag();
+        AtomicInteger calls = new AtomicInteger();
+        RecipeParallelDecodeHelper.Input<Optional<Integer>> alwaysEmpty =
+                new RecipeParallelDecodeHelper.Input<>(
+                        "atmmemopt_test:always_empty", null, () -> {
+                            calls.incrementAndGet();
+                            return Optional.empty();
+                        });
+
+        List<RecipeParallelDecodeHelper.Attempt<Optional<Integer>>> workerAttempts =
+                RecipeParallelDecodeHelper.decodeAll(List.of(alwaysEmpty), true, value -> isEmpty(value));
+        assertEquals(Optional.empty(), workerAttempts.get(0).value);
+        assertNull(workerAttempts.get(0).error);
+        assertFalse(workerAttempts.get(0).recoveredFromEmpty);
+        assertEquals(2, calls.get(), "worker decode plus exactly one sequential re-verification");
+        assertEquals(1, RecipeParallelDecodeHelper.getLastWorkerEmpties());
+        assertEquals(0, RecipeParallelDecodeHelper.getLastRecovered());
+        assertEquals(1, RecipeParallelDecodeHelper.getLastConfirmedSkips());
+
+        calls.set(0);
+        List<RecipeParallelDecodeHelper.Attempt<Optional<Integer>>> sequentialAttempts =
+                RecipeParallelDecodeHelper.decodeAll(List.of(alwaysEmpty), false, value -> isEmpty(value));
+        assertEquals(Optional.empty(), sequentialAttempts.get(0).value);
+        assertFalse(sequentialAttempts.get(0).parallelAttempted);
+        assertFalse(sequentialAttempts.get(0).recoveredFromEmpty);
+        assertEquals(1, calls.get(), "the sequential path must not double-decode");
+        assertEquals(0, RecipeParallelDecodeHelper.getLastWorkerEmpties());
+        assertEquals(0, RecipeParallelDecodeHelper.getLastRecovered());
+        assertEquals(0, RecipeParallelDecodeHelper.getLastConfirmedSkips());
+    }
+
+    @Test
+    void workerExceptionRetryIsUnchangedByEmptyReVerification() {
+        RecipeParallelDecodeHelper.resetDiag();
+        String type = "atmmemopt_test:worker_throw_" + System.nanoTime();
+        AtomicInteger workerCalls = new AtomicInteger();
+        RecipeParallelDecodeHelper.Input<Optional<Integer>> flaky =
+                new RecipeParallelDecodeHelper.Input<>("atmmemopt_test:worker_throw_recipe", type, () -> {
+                    if (onWorker()) {
+                        workerCalls.incrementAndGet();
+                        throw new IllegalArgumentException("simulated worker-only failure");
+                    }
+                    return Optional.of(42);
+                });
+
+        List<RecipeParallelDecodeHelper.Attempt<Optional<Integer>>> attempts =
+                RecipeParallelDecodeHelper.decodeAll(List.of(flaky), true, value -> isEmpty(value));
+
+        assertEquals(1, attempts.size());
+        assertEquals(Optional.of(42), attempts.get(0).value);
+        assertNull(attempts.get(0).error);
+        assertTrue(attempts.get(0).fallbackRetry);
+        assertFalse(attempts.get(0).parallelAttempted);
+        assertFalse(attempts.get(0).recoveredFromEmpty);
+        assertEquals(1, workerCalls.get());
+        assertEquals(0, RecipeParallelDecodeHelper.getLastRecovered());
+        assertTrue(RecipeParallelDecodeHelper.isBlocklisted(type));
+    }
+
+    @Test
+    void nullPredicateSkipsReVerificationEntirely() {
+        RecipeParallelDecodeHelper.resetDiag();
+        AtomicInteger calls = new AtomicInteger();
+        RecipeParallelDecodeHelper.Input<Optional<Integer>> empty =
+                new RecipeParallelDecodeHelper.Input<>("atmmemopt_test:null_predicate", null, () -> {
+                    calls.incrementAndGet();
+                    return Optional.empty();
+                });
+
+        List<RecipeParallelDecodeHelper.Attempt<Optional<Integer>>> attempts =
+                RecipeParallelDecodeHelper.decodeAll(List.of(empty), true, null);
+        assertEquals(1, attempts.size());
+        assertEquals(Optional.empty(), attempts.get(0).value);
+        assertTrue(attempts.get(0).parallelAttempted);
+        assertFalse(attempts.get(0).recoveredFromEmpty);
+        assertEquals(1, calls.get(), "null predicate must leave the historical single worker decode");
+        assertEquals(0, RecipeParallelDecodeHelper.getLastWorkerEmpties());
+        assertEquals(0, RecipeParallelDecodeHelper.getLastRecovered());
+        assertEquals(0, RecipeParallelDecodeHelper.getLastConfirmedSkips());
+
+        calls.set(0);
+        List<RecipeParallelDecodeHelper.Attempt<Optional<Integer>>> historical =
+                RecipeParallelDecodeHelper.decodeAll(List.of(empty), true);
+        assertEquals(Optional.empty(), historical.get(0).value);
+        assertEquals(1, calls.get());
+        assertFalse(historical.get(0).recoveredFromEmpty);
+        assertEquals(0, RecipeParallelDecodeHelper.getLastRecovered());
+    }
+
+    @Test
+    void sequentialReVerificationFailureBecomesAnErrorAttempt() {
+        RecipeParallelDecodeHelper.resetDiag();
+        IllegalArgumentException sequentialError = new IllegalArgumentException("re-verification failed");
+        RecipeParallelDecodeHelper.Input<Optional<Integer>> emptyOnWorker =
+                new RecipeParallelDecodeHelper.Input<>("atmmemopt_test:reverify_throws", null, () -> {
+                    if (onWorker()) {
+                        return Optional.empty();
+                    }
+                    throw sequentialError;
+                });
+
+        List<RecipeParallelDecodeHelper.Attempt<Optional<Integer>>> attempts =
+                RecipeParallelDecodeHelper.decodeAll(List.of(emptyOnWorker), true, value -> isEmpty(value));
+
+        assertEquals(1, attempts.size());
+        assertNull(attempts.get(0).value);
+        assertSame(sequentialError, attempts.get(0).error);
+        assertTrue(attempts.get(0).parallelAttempted);
+        assertFalse(attempts.get(0).fallbackRetry);
+        assertFalse(attempts.get(0).recoveredFromEmpty);
+        assertEquals(1, RecipeParallelDecodeHelper.getLastWorkerEmpties());
+        assertEquals(0, RecipeParallelDecodeHelper.getLastRecovered());
+        assertEquals(0, RecipeParallelDecodeHelper.getLastConfirmedSkips());
     }
 }
