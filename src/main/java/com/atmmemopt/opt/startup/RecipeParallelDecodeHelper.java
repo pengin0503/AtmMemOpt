@@ -76,6 +76,41 @@ public final class RecipeParallelDecodeHelper {
         }
     }
 
+    /**
+     * Recipes per worker task. ATM10 decodes ~87k-99k recipes; chunking at 256 cuts
+     * FutureTask / LinkedBlockingQueue submissions by ~250x while keeping per-recipe
+     * error isolation and live learned-blocklist short-circuiting inside in-flight chunks.
+     */
+    static final int CHUNK_SIZE = 256;
+
+    /** Internal per-recipe outcome produced inside a worker chunk. */
+    private static final class WorkerSlot<T> {
+        private static final WorkerSlot<?> DEFERRED = new WorkerSlot<>(null, null, true);
+
+        final T value;
+        final Throwable error;
+        final boolean deferred;
+
+        private WorkerSlot(T value, Throwable error, boolean deferred) {
+            this.value = value;
+            this.error = error;
+            this.deferred = deferred;
+        }
+
+        static <T> WorkerSlot<T> ok(T value) {
+            return new WorkerSlot<>(value, null, false);
+        }
+
+        static <T> WorkerSlot<T> fail(Throwable error) {
+            return new WorkerSlot<>(null, error, false);
+        }
+
+        @SuppressWarnings("unchecked")
+        static <T> WorkerSlot<T> deferred() {
+            return (WorkerSlot<T>) DEFERRED;
+        }
+    }
+
     private static final java.util.concurrent.atomic.AtomicInteger WORKER_SEQ =
             new java.util.concurrent.atomic.AtomicInteger();
     private static final AtomicLong LAST_RECIPE_COUNT = new AtomicLong();
@@ -163,6 +198,9 @@ public final class RecipeParallelDecodeHelper {
             return attempts;
         }
 
+        int n = inputs.size();
+        int step = CHUNK_SIZE;
+        int chunkCount = (n + step - 1) / step;
         int threads = RecipeParallelDecodePolicy.workerCount(Runtime.getRuntime().availableProcessors());
         ThreadPoolExecutor pool = new ThreadPoolExecutor(
                 threads, threads, 1L, TimeUnit.SECONDS, new LinkedBlockingQueue<>(),
@@ -171,92 +209,139 @@ public final class RecipeParallelDecodeHelper {
                     t.setDaemon(true);
                     return t;
                 });
-        List<Future<T>> futures = new ArrayList<>(Collections.nCopies(inputs.size(), null));
+        List<Future<WorkerSlot<T>[]>> chunkFutures = new ArrayList<>(Collections.nCopies(chunkCount, null));
         boolean interrupted = false;
         try {
-            for (int i = 0; i < inputs.size(); i++) {
-                // Pre-existing config/learned blocklist entries never reach a worker.
-                if (isBlocklisted(inputs.get(i).serializerType)) {
+            for (int c = 0; c < chunkCount; c++) {
+                int startIdx = c * step;
+                int endIdx = Math.min(n, startIdx + step);
+                boolean anyEligible = false;
+                for (int i = startIdx; i < endIdx; i++) {
+                    if (!isBlocklisted(inputs.get(i).serializerType)) {
+                        anyEligible = true;
+                        break;
+                    }
+                }
+                // Pre-blocklisted chunks never touch a worker.
+                if (!anyEligible) {
                     continue;
                 }
+                final int chunkStart = startIdx;
+                final int chunkEnd = endIdx;
                 try {
-                    futures.set(i, pool.submit(inputs.get(i).decoder));
+                    chunkFutures.set(c, pool.submit(() -> {
+                        @SuppressWarnings("unchecked")
+                        WorkerSlot<T>[] slots = new WorkerSlot[chunkEnd - chunkStart];
+                        for (int k = 0; k < slots.length; k++) {
+                            if (Thread.currentThread().isInterrupted()) {
+                                slots[k] = WorkerSlot.fail(new InterruptedException("Parallel decode worker interrupted"));
+                                continue;
+                            }
+                            Input<T> input = inputs.get(chunkStart + k);
+                            // Re-check live learned blocklist inside in-flight chunks so newly learned
+                            // non-thread-safe serializers stop running on workers immediately.
+                            if (isBlocklisted(input.serializerType)) {
+                                slots[k] = WorkerSlot.deferred();
+                                continue;
+                            }
+                            try {
+                                slots[k] = WorkerSlot.ok(input.decoder.call());
+                            } catch (Throwable t) {
+                                slots[k] = WorkerSlot.fail(t);
+                            }
+                        }
+                        return slots;
+                    }));
                 } catch (RuntimeException rejected) {
-                    // Pool rejected a task (e.g. shutdown race): the remainder runs on the caller.
+                    // Pool rejected a chunk (e.g. shutdown race): remaining chunks run on caller.
                     break;
                 }
             }
-            for (int i = 0; i < inputs.size(); i++) {
-                // An interrupted caller must not fall back to sequential decoding: that would
-                // keep doing work after a cancelled reload. future.get() below also fails fast
-                // with InterruptedException while the flag is set, so skipped/blocklisted
-                // entries need the same treatment before runSequentially is reached.
+
+            for (int c = 0; c < chunkCount; c++) {
+                int startIdx = c * step;
+                int endIdx = Math.min(n, startIdx + step);
                 if (interrupted || Thread.currentThread().isInterrupted()) {
                     interrupted = true;
-                    attempts.add(new Attempt<>(null,
-                            new InterruptedException("Parallel decode interrupted"), false, false, false));
+                    for (int i = startIdx; i < endIdx; i++) {
+                        attempts.add(new Attempt<>(null,
+                                new InterruptedException("Parallel decode interrupted"), false, false, false));
+                    }
                     continue;
                 }
-                Future<T> future = futures.get(i);
+                Future<WorkerSlot<T>[]> future = chunkFutures.get(c);
                 if (future == null) {
-                    attempts.add(runSequentially(inputs.get(i), false));
+                    for (int i = startIdx; i < endIdx; i++) {
+                        if (interrupted || Thread.currentThread().isInterrupted()) {
+                            interrupted = true;
+                            attempts.add(new Attempt<>(null,
+                                    new InterruptedException("Parallel decode interrupted"), false, false, false));
+                        } else {
+                            attempts.add(runSequentially(inputs.get(i), false));
+                        }
+                    }
                     continue;
                 }
-                T value = null;
-                Throwable error = null;
+                WorkerSlot<T>[] slots = null;
+                Throwable chunkError = null;
                 try {
-                    value = future.get();
+                    slots = future.get();
                 } catch (InterruptedException ie) {
                     interrupted = true;
                     Thread.currentThread().interrupt();
                     future.cancel(true);
-                    error = ie;
+                    chunkError = ie;
                 } catch (ExecutionException ee) {
-                    error = ee.getCause() != null ? ee.getCause() : ee;
+                    chunkError = ee.getCause() != null ? ee.getCause() : ee;
                 } catch (RuntimeException cancelled) {
-                    error = cancelled;
+                    chunkError = cancelled;
                 }
-                if (error == null) {
-                    attempts.add(new Attempt<>(value, null, true, false, false));
-                } else if (isFatal(error) || error instanceof InterruptedException) {
-                    // Fatal JVM errors and caller interruption are not serializer failures.
-                    attempts.add(new Attempt<>(null, error, true, false, false));
-                } else {
-                    // Worker failure: retry on this thread FIRST. A broken recipe (old JSON
-                    // format, missing mod reference, typo) fails the same way sequentially;
-                    // blocklisting its type would poison every other recipe of that type for
-                    // the whole JVM. Only a retry that succeeds proves a parallel-only
-                    // (thread-safety) failure worth learning and cancelling pending work for.
-                    Attempt<T> retry = runSequentially(inputs.get(i), true);
-                    if (retry.error == null) {
-                        String learned = learnBlocklistedType(inputs.get(i).serializerType);
-                        if (learned != null) {
-                            // learnBlocklistedType only returns a non-null value for a new entry.
-                            com.atmmemopt.AtmMemOpt.LOGGER.warn(
-                                    "[AtmMemOpt] Recipe serializer '{}' failed during parallel decoding; "
-                                            + "added it to the learned blocklist and will decode this type "
-                                            + "sequentially from now on.", learned);
-                            // Newly learned type: also pull any not-yet-started tasks of the same
-                            // type back to this thread for the rest of this apply.
-                            for (int j = i + 1; j < inputs.size(); j++) {
-                                Future<T> pending = futures.get(j);
-                                if (pending != null && !pending.isDone()
-                                        && RecipeParallelDecodePolicy.isBlocklisted(inputs.get(j).serializerType,
-                                                Collections.emptySet(), LEARNED_BLOCKLIST)) {
-                                    pending.cancel(true);
-                                    futures.set(j, null);
-                                }
+                if (chunkError != null || slots == null) {
+                    Throwable err = chunkError != null ? chunkError : new IllegalStateException("Null worker chunk");
+                    for (int i = startIdx; i < endIdx; i++) {
+                        attempts.add(new Attempt<>(null, err, true, false, false));
+                    }
+                    continue;
+                }
+                for (int k = 0; k < slots.length; k++) {
+                    int i = startIdx + k;
+                    if (interrupted || Thread.currentThread().isInterrupted()) {
+                        interrupted = true;
+                        attempts.add(new Attempt<>(null,
+                                new InterruptedException("Parallel decode interrupted"), false, false, false));
+                        continue;
+                    }
+                    WorkerSlot<T> slot = slots[k];
+                    if (slot == null || slot.deferred) {
+                        attempts.add(runSequentially(inputs.get(i), false));
+                        continue;
+                    }
+                    Throwable error = slot.error;
+                    if (error == null) {
+                        attempts.add(new Attempt<>(slot.value, null, true, false, false));
+                    } else if (isFatal(error) || error instanceof InterruptedException) {
+                        // Fatal JVM errors and caller interruption are not serializer failures.
+                        attempts.add(new Attempt<>(null, error, true, false, false));
+                    } else {
+                        // Worker failure: retry on this thread FIRST. Only a retry that succeeds
+                        // proves a parallel-only (thread-safety) failure worth learning.
+                        Attempt<T> retry = runSequentially(inputs.get(i), true);
+                        if (retry.error == null) {
+                            String learned = learnBlocklistedType(inputs.get(i).serializerType);
+                            if (learned != null) {
+                                com.atmmemopt.AtmMemOpt.LOGGER.warn(
+                                        "[AtmMemOpt] Recipe serializer '{}' failed during parallel decoding; "
+                                                + "added it to the learned blocklist and will decode this type "
+                                                + "sequentially from now on.", learned);
                             }
                         }
+                        attempts.add(retry);
                     }
-                    // Both failed: pass the sequential error through unchanged so the mixin's
-                    // vanilla-identical handling reports it, without learning the type.
-                    attempts.add(retry);
                 }
             }
         } finally {
-            // Drain any still-running tasks before shutdown so no recipe decoder survives apply.
-            for (Future<T> future : futures) {
+            // Drain any still-running chunks before shutdown so no recipe decoder survives apply.
+            for (Future<WorkerSlot<T>[]> future : chunkFutures) {
                 if (future != null && !future.isDone()) {
                     future.cancel(true);
                 }
