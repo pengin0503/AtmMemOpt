@@ -22,31 +22,37 @@ class JeiM33M34RegressionFixTest {
 
     @Test
     void m33RecordDirectTracksDistinctUidsAccuratelyWithoutCaching() {
-        JeiUidMemoizationHelper.resetDiag();
-        JeiUidMemoizationHelper.beginRegistration();
+        // Distinct tracking is diagnostic opt-in (default OFF); enable it for this ON-path test.
+        JeiUidMemoizationHelper.applyDiagnosticsFlag(true);
         try {
-            // Duplicate UIDs across many calls must only count once per UidContext.
-            for (int i = 0; i < 100; i++) {
-                JeiUidMemoizationHelper.recordDirect(UidContext.Ingredient, "item_a");
-                JeiUidMemoizationHelper.recordDirect(UidContext.Ingredient, "item_b");
-                JeiUidMemoizationHelper.recordDirect(UidContext.Recipe, "item_a");
-            }
-            JeiUidMemoizationHelper.recordDirect(UidContext.Recipe, "item_c");
+            JeiUidMemoizationHelper.resetDiag();
+            JeiUidMemoizationHelper.beginRegistration();
+            try {
+                // Duplicate UIDs across many calls must only count once per UidContext.
+                for (int i = 0; i < 100; i++) {
+                    JeiUidMemoizationHelper.recordDirect(UidContext.Ingredient, "item_a");
+                    JeiUidMemoizationHelper.recordDirect(UidContext.Ingredient, "item_b");
+                    JeiUidMemoizationHelper.recordDirect(UidContext.Recipe, "item_a");
+                }
+                JeiUidMemoizationHelper.recordDirect(UidContext.Recipe, "item_c");
 
-            assertEquals(0, JeiUidMemoizationHelper.getCacheSize(), "bypass path must not populate cache");
-            assertEquals(0, JeiUidMemoizationHelper.getHits());
-            assertEquals(0, JeiUidMemoizationHelper.getMisses());
-            assertEquals(301, JeiUidMemoizationHelper.getUidComputations());
+                assertEquals(0, JeiUidMemoizationHelper.getCacheSize(), "bypass path must not populate cache");
+                assertEquals(0, JeiUidMemoizationHelper.getHits());
+                assertEquals(0, JeiUidMemoizationHelper.getMisses());
+                assertEquals(301, JeiUidMemoizationHelper.getUidComputations());
+                assertEquals(2, JeiUidMemoizationHelper.getDistinctIngredientUids());
+                assertEquals(2, JeiUidMemoizationHelper.getDistinctRecipeUids());
+                assertFalse(JeiUidMemoizationHelper.isTruncated());
+            } finally {
+                JeiUidMemoizationHelper.endRegistration();
+            }
+            // Snapshot survives endRegistration() after cache is cleared.
             assertEquals(2, JeiUidMemoizationHelper.getDistinctIngredientUids());
             assertEquals(2, JeiUidMemoizationHelper.getDistinctRecipeUids());
-            assertFalse(JeiUidMemoizationHelper.isTruncated());
         } finally {
-            JeiUidMemoizationHelper.endRegistration();
+            JeiUidMemoizationHelper.resetDiag();
+            JeiUidMemoizationHelper.applyDiagnosticsFlag(false);
         }
-        // Snapshot survives endRegistration() after cache is cleared.
-        assertEquals(2, JeiUidMemoizationHelper.getDistinctIngredientUids());
-        assertEquals(2, JeiUidMemoizationHelper.getDistinctRecipeUids());
-        JeiUidMemoizationHelper.resetDiag();
     }
 
     @Test

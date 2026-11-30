@@ -22,6 +22,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -35,8 +36,10 @@ import java.util.concurrent.atomic.AtomicLong;
  * The cache is never persisted. It holds only successfully decoded values (and a SKIP marker
  * for condition-not-met recipes); decode failures are never stored, so a broken recipe JSON
  * always produces the vanilla error on every apply. The whole cache is dropped whenever any
- * global input (tags, pack order, KubeJS scripts, mod versions, MC version) changes, or if
- * any of those inputs cannot be read safely (fail closed).
+ * global input cannot be read safely (fail closed). Every recipe key embeds a SHA-256 of its
+ * global inputs and of its own JSON, so a changed global key simply makes old entries
+ * unreachable instead of unsafe; those entries are retained for a possible exact-key return
+ * (Wave 13). Every remaining clear is labelled and counted in {@code clearsByReason}.
  */
 public final class RecipeMemoizationHelper {
     private static final Logger LOGGER = LoggerFactory.getLogger("AtmMemOpt-M35");
@@ -51,6 +54,31 @@ public final class RecipeMemoizationHelper {
         }
     }
 
+    /**
+     * Reason labels for every remaining whole-cache clear. Kept separate so a single clear
+     * in a real session can be attributed without guessing which lifecycle path caused it.
+     */
+    public enum ClearReason {
+        CONFIG_DISABLED("configDisabled"),
+        GLOBAL_KEY_UNAVAILABLE("globalKeyUnavailable"),
+        SCRIPT_DIGEST_UNAVAILABLE("scriptDigestUnavailable"),
+        GLOBAL_KEY_FAILED("globalKeyFailed"),
+        CAPACITY_OVERFLOW("capacityOverflow"),
+        WORLD_SCOPE("worldScope"),
+        MEMORY_PRESSURE("memoryPressure"),
+        MANUAL_PURGE("manualPurge");
+
+        private final String label;
+
+        ClearReason(String label) {
+            this.label = label;
+        }
+
+        public String label() {
+            return label;
+        }
+    }
+
     private static final LinkedHashMap<String, Cached> CACHE = new LinkedHashMap<>();
     /** M-11: snapshot-guarded digest; CACHE itself and its locking are unchanged. */
     private static final ScriptDigestCache SCRIPT_DIGEST = new ScriptDigestCache();
@@ -58,6 +86,14 @@ public final class RecipeMemoizationHelper {
     private static final AtomicLong MISSES = new AtomicLong();
     private static final AtomicLong STORES = new AtomicLong();
     private static final AtomicLong CLEARS = new AtomicLong();
+    /** Accessed under the CACHE monitor, like CACHE itself. All reasons are present (zero included). */
+    private static final Map<ClearReason, AtomicLong> CLEARS_BY_REASON = new EnumMap<>(ClearReason.class);
+
+    static {
+        for (ClearReason reason : ClearReason.values()) {
+            CLEARS_BY_REASON.put(reason, new AtomicLong());
+        }
+    }
     private static volatile String cachedGlobalKey;
     private static volatile String lastFingerprint = "0";
     private static volatile boolean enabled = true;
@@ -77,10 +113,16 @@ public final class RecipeMemoizationHelper {
             flag = AtmMemOptConfig.getEarlyBoolean("enableRecipeMemoization", true);
             cap = RecipeMemoizationPolicy.DEFAULT_MAX_ENTRIES;
         }
-        enabled = flag;
         maxEntries = RecipeMemoizationPolicy.clampMaxEntries(cap);
-        if (!enabled) {
-            clearCache();
+        applyEnabled(flag);
+    }
+
+    /** Applies the module toggle; package-private so tests can exercise the disable clear. */
+    static void applyEnabled(boolean flag) {
+        enabled = flag;
+        if (!flag) {
+            // Kept: a disabled module must not retain decoded recipes for a later re-enable.
+            clearCache(ClearReason.CONFIG_DISABLED);
         }
     }
 
@@ -122,7 +164,7 @@ public final class RecipeMemoizationHelper {
 
             if (!(registries instanceof RegistryAccess access)) {
                 LOGGER.warn("[AtmMemOpt] M35: registry provider is not a RegistryAccess; memoization disabled for this apply.");
-                invalidate();
+                invalidate(ClearReason.GLOBAL_KEY_UNAVAILABLE);
                 return null;
             }
             List<String> tagParts = new ArrayList<>();
@@ -135,21 +177,31 @@ public final class RecipeMemoizationHelper {
 
             String scripts = kubeScriptDigest();
             if (scripts == null) {
-                invalidate();
+                invalidate(ClearReason.SCRIPT_DIGEST_UNAVAILABLE);
                 return null;
             }
             digest(md, "kubejs=" + scripts);
 
             String key = hex(md.digest());
-            if (!RecipeMemoizationPolicy.sameGlobalKey(cachedGlobalKey, key)) {
-                invalidate();
-                cachedGlobalKey = key;
-            }
+            // Wave 13 retention fix: do NOT clear on a global-key change. Every stored key embeds
+            // the global key it was computed under, so entries from a previous key can never be
+            // served under a different one; and if that exact key ever returns, all hashed inputs
+            // (MC/mod/pack/tag/script state) are identical to when the value was decoded. Clearing
+            // here could only discard legitimate entries (and the bounded store already protects
+            // memory). Unknown/unreadable inputs still fail closed via invalidate() above.
+            noteGlobalKey(key);
             return key;
         } catch (Exception e) {
             LOGGER.warn("[AtmMemOpt] M35: failed to compute global cache key; memoization disabled for this apply.", e);
-            invalidate();
+            invalidate(ClearReason.GLOBAL_KEY_FAILED);
             return null;
+        }
+    }
+
+    /** Records the current global key without dropping fingerprint-bound entries. */
+    static void noteGlobalKey(String key) {
+        synchronized (CACHE) {
+            cachedGlobalKey = key;
         }
     }
 
@@ -209,8 +261,8 @@ public final class RecipeMemoizationHelper {
                 return;
             }
             if (RecipeMemoizationPolicy.shouldClearForCapacity(CACHE.size(), 1, maxEntries)) {
-                CACHE.clear();
-                CLEARS.incrementAndGet();
+                // Kept: the memo must never grow past its configured bound.
+                clear(ClearReason.CAPACITY_OVERFLOW);
             }
             CACHE.put(key, new Cached(decoded));
             STORES.incrementAndGet();
@@ -236,38 +288,79 @@ public final class RecipeMemoizationHelper {
     public static String status() {
         synchronized (CACHE) {
             return String.format(
-                    "M35 memo=%s hits=%d misses=%d cache=%d/%d stores=%d clears=%d fp=%s",
+                    "M35 memo=%s hits=%d misses=%d cache=%d/%d stores=%d clears=%d clearsByReason=%s fp=%s",
                     enabled ? "ON" : "OFF", HITS.get(), MISSES.get(), CACHE.size(), maxEntries,
-                    STORES.get(), CLEARS.get(), lastFingerprint
+                    STORES.get(), CLEARS.get(), formatClearsByReason(), lastFingerprint
             );
         }
     }
 
+    /** Snapshot of all clear reasons (labels with zero clears are included). */
+    public static Map<String, Long> getClearsByReason() {
+        synchronized (CACHE) {
+            Map<String, Long> out = new LinkedHashMap<>();
+            for (ClearReason reason : ClearReason.values()) {
+                out.put(reason.label(), CLEARS_BY_REASON.get(reason).get());
+            }
+            return Collections.unmodifiableMap(out);
+        }
+    }
+
+    private static String formatClearsByReason() {
+        StringBuilder sb = new StringBuilder("{");
+        for (ClearReason reason : ClearReason.values()) {
+            if (sb.length() > 1) {
+                sb.append(',');
+            }
+            sb.append(reason.label()).append('=').append(CLEARS_BY_REASON.get(reason).get());
+        }
+        return sb.append('}').toString();
+    }
+
     /** Manual purge: drops every cached holder and forces a fresh global key next apply. */
     public static int clearCache() {
+        return clearCache(ClearReason.MANUAL_PURGE);
+    }
+
+    /** Clears the cache for a specific reason and forces a fresh global key next apply. */
+    public static int clearCache(ClearReason reason) {
         synchronized (CACHE) {
-            int size = CACHE.size();
-            CACHE.clear();
+            int size = clear(reason);
             cachedGlobalKey = null;
-            CLEARS.incrementAndGet();
             return size;
         }
     }
 
     public static void resetDiag() {
-        HITS.set(0);
-        MISSES.set(0);
-        STORES.set(0);
-        CLEARS.set(0);
-        lastFingerprint = "0";
+        synchronized (CACHE) {
+            HITS.set(0);
+            MISSES.set(0);
+            STORES.set(0);
+            CLEARS.set(0);
+            for (AtomicLong counter : CLEARS_BY_REASON.values()) {
+                counter.set(0);
+            }
+            lastFingerprint = "0";
+        }
     }
 
-    private static void invalidate() {
+    /** Fails closed when a global input cannot be verified; only counts actual clears. */
+    static void invalidate(ClearReason reason) {
         synchronized (CACHE) {
             if (!CACHE.isEmpty()) {
-                CACHE.clear();
-                CLEARS.incrementAndGet();
+                clear(reason);
             }
+        }
+    }
+
+    /** The single point that empties the memo and attributes the clear to a reason. */
+    static int clear(ClearReason reason) {
+        synchronized (CACHE) {
+            int size = CACHE.size();
+            CACHE.clear();
+            CLEARS.incrementAndGet();
+            CLEARS_BY_REASON.get(reason).incrementAndGet();
+            return size;
         }
     }
 

@@ -79,6 +79,8 @@ class JeiUidCacheKeyTest {
         cap.setAccessible(true);
         assertEquals(262_144, cap.getInt(null), "C-05 staged cap must be 262,144 strong UIDs");
 
+        // Distinct tracking is diagnostic opt-in (default OFF); enable it for this ON-path test.
+        JeiUidMemoizationHelper.applyDiagnosticsFlag(true);
         JeiUidMemoizationHelper.resetDiag();
         try {
             JeiUidMemoizationHelper.beginRegistration();
@@ -90,6 +92,7 @@ class JeiUidCacheKeyTest {
         } finally {
             JeiUidMemoizationHelper.endRegistration();
             JeiUidMemoizationHelper.resetDiag();
+            JeiUidMemoizationHelper.applyDiagnosticsFlag(false);
         }
     }
 }

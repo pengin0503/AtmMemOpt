@@ -113,6 +113,7 @@ public final class AtmMemOptConfig {
     public static final ModConfigSpec.ConfigValue<String> PARALLEL_RECIPE_DECODE_BLOCKLIST;
     public static final ModConfigSpec.BooleanValue ENABLE_JEI_UID_MEMOIZATION;
     public static final ModConfigSpec.IntValue JEI_UID_CACHE_MAX_ENTRIES;
+    public static final ModConfigSpec.BooleanValue JEI_DISTINCT_TRACKING_DIAGNOSTICS;
     public static final ModConfigSpec.BooleanValue ENABLE_JEI_PARALLEL_ADD_RECIPES;
     public static final ModConfigSpec.ConfigValue<String> JEI_PARALLEL_CATEGORY_ALLOWLIST;
     public static final ModConfigSpec.BooleanValue ENABLE_RECIPE_MEMOIZATION;
@@ -551,6 +552,10 @@ public final class AtmMemOptConfig {
         JEI_UID_CACHE_MAX_ENTRIES = builder
                 .comment("Module 33: Maximum entries in the JEI UID weak cache (default 262144, range 0..524288). ATM10 measured ~95k distinct UIDs (Ingredient 91,645 / Recipe 95,611 in the 2026-11-29 session), above the old 65536 cap; 262144 gives headroom and matches the distinct-tracker cap set in Wave 7b. 0 disables caching while keeping diagnostics. Applied on config reload.")
                 .defineInRange("jeiUidCacheMaxEntries", 262144, 0, 524288);
+
+        JEI_DISTINCT_TRACKING_DIAGNOSTICS = builder
+                .comment("Module 33 ([DIAG], default OFF): Maintain the distinct-UID sets used only by /atmmemopt status diagnostics. OFF skips all ~12M per-UID set lookups and the strong UID sets during JEI registration without changing any JEI-visible value. ON preserves the previous diagnostics exactly. Applied on config load/reload.")
+                .define("jeiDistinctTrackingDiagnostics", false);
 
         ENABLE_JEI_PARALLEL_ADD_RECIPES = builder
                 .comment("Module 34 (Client, JEI): Parallelize only the per-recipe pre-computation inside RecipeManagerInternal.addRecipes; the merge into shared maps stays sequential in original order. Only namespaces on the allowlist use the parallel path, and categories that fail in a worker are blocked for the rest of the JVM run. Requires restart (mixin toggle read at startup).")

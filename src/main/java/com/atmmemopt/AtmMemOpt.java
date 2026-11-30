@@ -144,7 +144,7 @@ public class AtmMemOpt {
         LiteralContentsOptHelper.clearCache();
         NbtInternOptHelper.clearCache();
         com.atmmemopt.opt.tick.BiomeLookupOptHelper.invalidateAll();
-        RecipeMemoizationHelper.clearCache();
+        RecipeMemoizationHelper.clearCache(RecipeMemoizationHelper.ClearReason.WORLD_SCOPE);
         RecipeParallelDecodeHelper.resetDiag();
         // m-11: canonicals that otherwise survive until TagsUpdatedEvent / memory pressure
         // must not outlive a world either (logout -> relogin can change registry contents).
@@ -179,9 +179,9 @@ public class AtmMemOpt {
         LiteralContentsOptHelper.clearCache();
         NbtInternOptHelper.clearCache();
         // C-06: M35's decoded-recipe map is bounded but strongly held; drop it under pressure.
-        // clearCache() only resets CACHE + cachedGlobalKey, so memoization semantics and the
-        // globalKey invalidation logic stay untouched (same API used by the world-scope purge).
-        RecipeMemoizationHelper.clearCache();
+        // clearCache(reason) only resets CACHE + cachedGlobalKey, so memoization semantics stay
+        // untouched; the reason is counted separately in M35 status.
+        RecipeMemoizationHelper.clearCache(RecipeMemoizationHelper.ClearReason.MEMORY_PRESSURE);
         if (ModList.get().isLoaded("irons_spellbooks")) {
             IronsCacheBridge.clearWeakCache();
         }
