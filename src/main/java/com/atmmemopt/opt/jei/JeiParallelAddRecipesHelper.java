@@ -123,8 +123,7 @@ public final class JeiParallelAddRecipesHelper {
         BLOCKED.addAll(BUILTIN_BLOCKED);
     }
 
-    private static final ThreadLocal<IdentityHashMap<Object, Object>> UID_OVERRIDES =
-            ThreadLocal.withInitial(IdentityHashMap::new);
+    private static final ThreadLocal<IdentityHashMap<Object, Object>> UID_OVERRIDES = new ThreadLocal<>();
 
     private static final LongAdder BATCHES = new LongAdder();
     private static final LongAdder PRECOMPUTED = new LongAdder();
@@ -287,11 +286,15 @@ public final class JeiParallelAddRecipesHelper {
             }
             RecipeIngredientSupplier supplier =
                     IngredientSupplierHelper.getIngredientSupplier(recipe, category, ingredientManager, roles);
-            IdentityHashMap<Object, Object> uids = new IdentityHashMap<>();
+            IdentityHashMap<Object, Object> uids = null;
             for (RecipeIngredientRole role : roles) {
                 for (ITypedIngredient<?> typed : supplier.getIngredients(role)) {
                     if (typed == null) {
                         continue;
+                    }
+                    if (uids == null) {
+                        // Most recipes have <= 8 distinct ingredients; avoids default 64-slot array churn.
+                        uids = new IdentityHashMap<>(8);
                     }
                     IIngredientHelper helper = ingredientManager.getIngredientHelper(typed.getType());
                     // Typed overload (the exact one RecipeMap.addRecipeIngredient calls).
@@ -318,25 +321,32 @@ public final class JeiParallelAddRecipesHelper {
         return IngredientSupplierHelper.getIngredientSupplier(recipe, category, ingredientManager, roles);
     }
 
-    /** Installs one recipe's precomputed UIDs for the sequential merge of that recipe. */
+    /** Installs one recipe's precomputed UIDs for the sequential merge of that recipe (zero-copy). */
     public static void installUids(Precomputed precomputed) {
-        IdentityHashMap<Object, Object> overrides = UID_OVERRIDES.get();
-        overrides.clear();
-        if (precomputed.uids != null) {
-            overrides.putAll(precomputed.uids);
+        IdentityHashMap<Object, Object> uids = precomputed != null ? precomputed.uids : null;
+        if (uids == null || uids.isEmpty()) {
+            UID_OVERRIDES.remove();
+        } else {
+            UID_OVERRIDES.set(uids);
         }
     }
 
     /** Removes all UID overrides for the current thread (always called in a finally block). */
     public static void clearUidOverrides() {
-        UID_OVERRIDES.get().clear();
+        UID_OVERRIDES.remove();
     }
 
     /** Redirect handler for the typed IIngredientHelper#getUid call in RecipeMap.addRecipeIngredient. */
     public static Object getUid(IIngredientHelper helper, ITypedIngredient typed, UidContext context) {
         IdentityHashMap<Object, Object> overrides = UID_OVERRIDES.get();
-        if (overrides.containsKey(typed)) {
-            return overrides.get(typed);
+        if (overrides != null) {
+            Object cached = overrides.get(typed);
+            if (cached != null) {
+                return cached;
+            }
+            if (overrides.containsKey(typed)) {
+                return null;
+            }
         }
         return helper.getUid(typed, context);
     }
@@ -344,8 +354,14 @@ public final class JeiParallelAddRecipesHelper {
     /** Defensive redirect handler for the Object overload (require=0 if it never matches). */
     public static Object getUid(IIngredientHelper helper, Object ingredient, UidContext context) {
         IdentityHashMap<Object, Object> overrides = UID_OVERRIDES.get();
-        if (overrides.containsKey(ingredient)) {
-            return overrides.get(ingredient);
+        if (overrides != null) {
+            Object cached = overrides.get(ingredient);
+            if (cached != null) {
+                return cached;
+            }
+            if (overrides.containsKey(ingredient)) {
+                return null;
+            }
         }
         return helper.getUid(ingredient, context);
     }

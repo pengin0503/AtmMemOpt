@@ -65,6 +65,7 @@ public final class EntityPushThrottleHelper {
                 || entity instanceof WitherBoss
                 || entity instanceof AbstractVillager
                 || entity.hurtTime > 0
+                || entity.hasCustomName()
                 || entity.isVehicle()
                 || entity.isPassenger()) {
             return false;

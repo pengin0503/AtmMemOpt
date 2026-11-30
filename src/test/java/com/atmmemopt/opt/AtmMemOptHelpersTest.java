@@ -289,7 +289,7 @@ class AtmMemOptHelpersTest {
         DoubleList custom5b = VoxelShapeOptHelper.internDoubleList(new DoubleArrayList(new double[]{0.0D, 0.1D, 0.2D, 0.3D, 1.0D}));
         assertSame(custom5a, custom5b);
         assertNotSame(custom4a, custom5a);
-        assertEquals(65536, VoxelShapeOptHelper.getCachedMaxShapeEntries());
+        assertEquals(131072, VoxelShapeOptHelper.getCachedMaxShapeEntries());
     }
 
     @Test

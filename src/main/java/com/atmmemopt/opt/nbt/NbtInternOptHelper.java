@@ -41,6 +41,14 @@ public final class NbtInternOptHelper {
         try {
             maxKeyEntries = AtmMemOptConfig.NBT_KEY_MAX_CACHE_ENTRIES.get();
             maxStringTagEntries = AtmMemOptConfig.STRING_TAG_MAX_CACHE_ENTRIES.get();
+            drainTagQueue();
+            if (KEY_CACHE.size() > maxKeyEntries) {
+                KEY_CACHE.clear();
+            }
+            if (STRING_TAG_CACHE.size() > maxStringTagEntries) {
+                EVICTIONS.add(STRING_TAG_CACHE.size());
+                STRING_TAG_CACHE.clear();
+            }
         } catch (IllegalStateException ignored) {
         }
     }

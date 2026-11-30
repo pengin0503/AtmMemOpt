@@ -61,6 +61,9 @@ public final class RecipeMemoizationPolicy {
         return globalKey + "|" + index + "|" + recipeId + "|" + jsonHash;
     }
 
+    private static final char[] HEX_DIGITS = "0123456789abcdef".toCharArray();
+    private static final byte[] NULL_UTF8 = "<null>".getBytes(StandardCharsets.UTF_8);
+
     /**
      * SHA-256 over an ordered list of lines. Each line is length-prefixed so that different
      * partitions of the same characters cannot collide. Used both for the recipe-collection
@@ -68,15 +71,62 @@ public final class RecipeMemoizationPolicy {
      */
     public static String sha256Hex(List<String> lines) {
         MessageDigest md = newDigest();
+        byte[] intBuf = new byte[4];
         if (lines != null) {
-            md.update(intBytes(lines.size()));
+            updateInt(md, intBuf, lines.size());
             for (String line : lines) {
-                byte[] bytes = (line == null ? "<null>" : line).getBytes(StandardCharsets.UTF_8);
-                md.update(intBytes(bytes.length));
+                byte[] bytes = line == null ? NULL_UTF8 : line.getBytes(StandardCharsets.UTF_8);
+                updateInt(md, intBuf, bytes.length);
                 md.update(bytes);
             }
         }
         return hex(md.digest());
+    }
+
+    /**
+     * Allocation-light equivalent of {@code sha256Hex(Collections.singletonList(text))} using a
+     * caller-owned {@link MessageDigest} and 4-byte scratch buffer (eliminates 99k+ JCA provider
+     * lookups and redundant UTF-8 encodings per apply).
+     */
+    public static String sha256SingleUtf8Hex(MessageDigest md, byte[] intBuf, byte[] utf8Bytes) {
+        md.reset();
+        updateInt(md, intBuf, 1);
+        byte[] payload = utf8Bytes == null ? NULL_UTF8 : utf8Bytes;
+        updateInt(md, intBuf, payload.length);
+        md.update(payload);
+        return hex(md.digest());
+    }
+
+    /** Creates a SHA-256 {@link MessageDigest} for reuse across a single apply. */
+    public static MessageDigest newSha256Digest() {
+        return newDigest();
+    }
+
+    /**
+     * Streaming equivalent of {@code sha256Hex(fingerprintLines)} where each line is
+     * {@code id + "\u0000" + jsonText}. Produces the exact bit-for-bit identical digest without
+     * concatenating strings or retaining ~100 MB of JSON lines in heap during {@code apply()}.
+     */
+    public static final class IncrementalFingerprint {
+        private final MessageDigest md = newDigest();
+        private final byte[] intBuf = new byte[4];
+
+        public IncrementalFingerprint(int lineCount) {
+            updateInt(md, intBuf, lineCount);
+        }
+
+        public void updateEntry(String id, byte[] jsonUtf8) {
+            byte[] idBytes = id.getBytes(StandardCharsets.UTF_8);
+            byte[] jsonBytes = jsonUtf8 == null ? NULL_UTF8 : jsonUtf8;
+            updateInt(md, intBuf, idBytes.length + 1 + jsonBytes.length);
+            md.update(idBytes);
+            md.update((byte) 0);
+            md.update(jsonBytes);
+        }
+
+        public String finishHex() {
+            return hex(md.digest());
+        }
     }
 
     private static MessageDigest newDigest() {
@@ -87,19 +137,20 @@ public final class RecipeMemoizationPolicy {
         }
     }
 
-    private static byte[] intBytes(int value) {
-        return new byte[]{
-                (byte) (value >>> 24), (byte) (value >>> 16), (byte) (value >>> 8), (byte) value
-        };
+    private static void updateInt(MessageDigest md, byte[] buf, int value) {
+        buf[0] = (byte) (value >>> 24);
+        buf[1] = (byte) (value >>> 16);
+        buf[2] = (byte) (value >>> 8);
+        buf[3] = (byte) value;
+        md.update(buf, 0, 4);
     }
 
     private static String hex(byte[] bytes) {
-        char[] digits = "0123456789abcdef".toCharArray();
         char[] out = new char[bytes.length * 2];
         for (int i = 0; i < bytes.length; i++) {
             int b = bytes[i] & 0xFF;
-            out[i * 2] = digits[b >>> 4];
-            out[i * 2 + 1] = digits[b & 0x0F];
+            out[i * 2] = HEX_DIGITS[b >>> 4];
+            out[i * 2 + 1] = HEX_DIGITS[b & 0x0F];
         }
         return new String(out);
     }

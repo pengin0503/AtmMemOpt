@@ -27,9 +27,12 @@ import java.util.function.Supplier;
  * survives a reload. Values are weakly referenced (with a ReferenceQueue) and the entry
  * count is capped.
  *
- * Diagnostics also record the number of DISTINCT UIDs per UidContext. That count is
- * cache-independent: run with enableJeiUidMemoization=true and false and compare the
- * Ingredient/Recipe numbers in /atmmemopt status - they must match exactly.
+ * Diagnostics can also record the number of DISTINCT UIDs per UidContext. That count is
+ * cache-independent, but maintaining it costs one set lookup per UID call (12M+ per JEI start
+ * in ATM10), so it is opt-in via jeiDistinctTrackingDiagnostics (default OFF). That tracked
+ * state is diagnostic-only: it never feeds a JEI value or a cache decision. With the flag ON,
+ * run with enableJeiUidMemoization=true and false and compare the Ingredient/Recipe numbers in
+ * /atmmemopt status - they must match exactly.
  */
 public final class JeiUidMemoizationHelper {
     /** Call-path discriminator for the cache key (keeps plain and typed UIDs separate). */
@@ -60,6 +63,8 @@ public final class JeiUidMemoizationHelper {
 
     private static volatile boolean active;
     private static volatile int maxEntries = DEFAULT_MAX_ENTRIES;
+    /** M33 diagnostic opt-in (default OFF): gates all distinct-UID set work and counting. */
+    private static volatile boolean distinctTrackingDiagnostics;
     private static volatile boolean truncated;
     private static volatile long epoch;
     private static volatile long lastHits;
@@ -74,13 +79,22 @@ public final class JeiUidMemoizationHelper {
     /** Called on the client on mod config load/reload; safe before the spec is loaded. */
     public static void refreshConfig() {
         int cap;
+        boolean diagnostics;
         try {
             cap = AtmMemOptConfig.JEI_UID_CACHE_MAX_ENTRIES.get();
+            diagnostics = AtmMemOptConfig.JEI_DISTINCT_TRACKING_DIAGNOSTICS.get();
         } catch (IllegalStateException notLoaded) {
             String raw = AtmMemOptConfig.getEarlyString("jeiUidCacheMaxEntries", String.valueOf(DEFAULT_MAX_ENTRIES));
             cap = parseCap(raw);
+            diagnostics = AtmMemOptConfig.getEarlyBoolean("jeiDistinctTrackingDiagnostics", false);
         }
         maxEntries = Math.max(0, cap);
+        applyDiagnosticsFlag(diagnostics);
+    }
+
+    /** Applies the opt-in flag; package-private so tests can exercise both states directly. */
+    static void applyDiagnosticsFlag(boolean enabled) {
+        distinctTrackingDiagnostics = enabled;
     }
 
     private static int parseCap(String raw) {
@@ -116,7 +130,7 @@ public final class JeiUidMemoizationHelper {
     /**
      * Records a UID computed directly by JEI on the subtype-less bypass path (no cache key
      * allocation, no cache lookup, no {@code CACHE.size()} check), keeping {@code distinctUid}
-     * diagnostics identical to the full memoization path.
+     * diagnostics identical to the full memoization path when the diagnostic opt-in is ON.
      */
     public static void recordDirect(UidContext context, Object uid) {
         if (active && context != null && uid != null) {
@@ -173,6 +187,11 @@ public final class JeiUidMemoizationHelper {
     }
 
     private static void trackUid(UidContext context, Object uid) {
+        // Diagnostic-only opt-in: with the flag OFF (the default) neither the distinct sets
+        // nor the diagnostic counter are touched. No JEI-visible value depends on either.
+        if (!distinctTrackingDiagnostics) {
+            return;
+        }
         UID_COMPUTATIONS.increment();
         trackerFor(context).record(uid);
     }
@@ -291,10 +310,10 @@ public final class JeiUidMemoizationHelper {
     public static String status() {
         return String.format(
                 "M33 active=%s epoch=%d hits=%d misses=%d cache=%d/%d capRej=%d evicted=%d "
-                        + "uidComputations=%d distinctUid[Ingredient=%d,Recipe=%d] truncated=%s",
+                        + "distinctDiag=%s uidComputations=%d distinctUid[Ingredient=%d,Recipe=%d] truncated=%s",
                 active ? "yes" : "no", epoch, HITS.sum(), MISSES.sum(), CACHE.size(), maxEntries,
-                CAP_REJECTIONS.sum(), EVICTIONS.sum(), UID_COMPUTATIONS.sum(),
-                getDistinctIngredientUids(), getDistinctRecipeUids(), truncated
+                CAP_REJECTIONS.sum(), EVICTIONS.sum(), distinctTrackingDiagnostics ? "on" : "off",
+                UID_COMPUTATIONS.sum(), getDistinctIngredientUids(), getDistinctRecipeUids(), truncated
         );
     }
 

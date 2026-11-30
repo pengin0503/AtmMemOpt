@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.LongAdder;
  *   returned and are overwritten on next access).
  */
 public final class BiomeLookupOptHelper {
-    private static final int SLOTS = 16;
+    private static final int SLOTS = 64;
     private static final int MASK = SLOTS - 1;
 
     private static volatile int generation = 1;
@@ -81,7 +81,10 @@ public final class BiomeLookupOptHelper {
         }
         int idx = slotIndex(x, y, z);
         table.valid[idx] = true;
-        table.managers[idx] = new WeakReference<>(manager);
+        WeakReference<Object> existingRef = table.managers[idx];
+        if (existingRef == null || existingRef.get() != manager) {
+            table.managers[idx] = new WeakReference<>(manager);
+        }
         table.seeds[idx] = seed;
         table.xs[idx] = x;
         table.ys[idx] = y;

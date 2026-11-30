@@ -113,6 +113,7 @@ public final class AtmMemOptConfig {
     public static final ModConfigSpec.ConfigValue<String> PARALLEL_RECIPE_DECODE_BLOCKLIST;
     public static final ModConfigSpec.BooleanValue ENABLE_JEI_UID_MEMOIZATION;
     public static final ModConfigSpec.IntValue JEI_UID_CACHE_MAX_ENTRIES;
+    public static final ModConfigSpec.BooleanValue JEI_DISTINCT_TRACKING_DIAGNOSTICS;
     public static final ModConfigSpec.BooleanValue ENABLE_JEI_PARALLEL_ADD_RECIPES;
     public static final ModConfigSpec.ConfigValue<String> JEI_PARALLEL_CATEGORY_ALLOWLIST;
     public static final ModConfigSpec.BooleanValue ENABLE_RECIPE_MEMOIZATION;
@@ -237,19 +238,19 @@ public final class AtmMemOptConfig {
 
         VOXEL_SHAPE_MAX_CACHE_ENTRIES = builder
                 .comment("Module 7: Maximum entries in VoxelShape intern cache to avoid CHM/key bloat from rare shapes (0 disables VoxelShape body caching while keeping DoubleArrayList deduplication). Raised from 32768 to 65536 in 8a7eea9.")
-                .defineInRange("voxelShapeMaxCacheEntries", 65536, 0, 262144);
+                .defineInRange("voxelShapeMaxCacheEntries", 131072, 0, 262144);
 
         VOXEL_SHAPE_COORD_LIST_MAX_LENGTH = builder
                 .comment("Module 7: Coordinate DoubleList arrays longer than this are returned uncached (bounds the size of each cached double[] value).")
                 .defineInRange("voxelShapeCoordListMaxLength", 4096, 2, 262144);
 
         VOXEL_SHAPE_DOUBLE_LIST_MAX_ENTRIES = builder
-                .comment("Module 7: Maximum entries in the strong DoubleArrayList coordinate cache (formerly a hard-coded 16384; raised to 32768 in 8a7eea9). This cache is also cleared on purge/reload.")
-                .defineInRange("voxelShapeDoubleListMaxEntries", 32768, 0, 262144);
+                .comment("Module 7: Maximum entries in the strong DoubleArrayList coordinate cache (formerly a hard-coded 16384; raised to 65536 for ATM10). This cache is also cleared on purge/reload.")
+                .defineInRange("voxelShapeDoubleListMaxEntries", 65536, 0, 262144);
 
         DISCRETE_SHAPE_MAX_CACHE_ENTRIES = builder
-                .comment("Module 7: Maximum entries in the BitSetDiscreteVoxelShape weak cache (formerly a hard-coded 16384).")
-                .defineInRange("discreteShapeMaxCacheEntries", 16384, 0, 262144);
+                .comment("Module 7: Maximum entries in the BitSetDiscreteVoxelShape weak cache (raised from 16384 to 32768 for ATM10).")
+                .defineInRange("discreteShapeMaxCacheEntries", 32768, 0, 262144);
 
         CUBE_SHAPE_INTERN_ENABLED = builder
                 .comment("Module 7: Also intern immutable CubeVoxelShape instances by their six bounds in a bounded weak cache (majority vanilla box()/join path).")
@@ -398,7 +399,7 @@ public final class AtmMemOptConfig {
 
         RESOURCE_LOCATION_MAX_CACHE_ENTRIES = builder
                 .comment("Module 12: Maximum entries in the ResourceLocation weak intern cache (0 disables instance caching while keeping namespace string interning).")
-                .defineInRange("resourceLocationMaxCacheEntries", 131072, 0, 524288);
+                .defineInRange("resourceLocationMaxCacheEntries", 262144, 0, 524288);
 
         RESOURCE_LOCATION_NAMESPACE_MAX_ENTRIES = builder
                 .comment("Module 12: Maximum entries in the strong namespace String cache (formerly a hard-coded 4096). The cache is cleared on purge/reload.")
@@ -430,7 +431,7 @@ public final class AtmMemOptConfig {
 
         BAKED_QUAD_MAX_CACHE_ENTRIES = builder
                 .comment("Module 15: Maximum entries in the BakedQuad vertex int[] weak intern cache. Kept separate from the quad-body cap.")
-                .defineInRange("bakedQuadMaxCacheEntries", 65536, 0, 262144);
+                .defineInRange("bakedQuadMaxCacheEntries", 131072, 0, 262144);
 
         BAKED_QUAD_MAX_QUAD_ENTRIES = builder
                 .comment("Module 17: Maximum entries in the BakedQuad instance weak intern cache (independent of the vertex cache cap).")
@@ -518,7 +519,7 @@ public final class AtmMemOptConfig {
 
         JEI_TYPED_ITEM_STACK_MAX_CACHE_ENTRIES = builder
                 .comment("Module 28 (Client, JEI): Maximum entries in EACH of the JEI TypedItemStack weak intern caches (plain items and patched NormalizedTypedItemStack); 0 disables caching. Applied on config reload.")
-                .defineInRange("jeiTypedItemStackMaxCacheEntries", 131072, 0, 524288);
+                .defineInRange("jeiTypedItemStackMaxCacheEntries", 262144, 0, 524288);
 
         ENABLE_KUBEJS_SKIP_LOG_OPT = builder
                 .comment("Module 29 (World Load, KubeJS): Suppress KubeJS RecipesKubeEvent#infoSkip per-recipe log spam (11,000+ synchronous disk writes during datapack load). Requires restart (mixin toggle read at startup).")
@@ -551,6 +552,10 @@ public final class AtmMemOptConfig {
         JEI_UID_CACHE_MAX_ENTRIES = builder
                 .comment("Module 33: Maximum entries in the JEI UID weak cache (default 262144, range 0..524288). ATM10 measured ~95k distinct UIDs (Ingredient 91,645 / Recipe 95,611 in the 2026-11-29 session), above the old 65536 cap; 262144 gives headroom and matches the distinct-tracker cap set in Wave 7b. 0 disables caching while keeping diagnostics. Applied on config reload.")
                 .defineInRange("jeiUidCacheMaxEntries", 262144, 0, 524288);
+
+        JEI_DISTINCT_TRACKING_DIAGNOSTICS = builder
+                .comment("Module 33 ([DIAG], default OFF): Maintain the distinct-UID sets used only by /atmmemopt status diagnostics. OFF skips all ~12M per-UID set lookups and the strong UID sets during JEI registration without changing any JEI-visible value. ON preserves the previous diagnostics exactly. Applied on config load/reload.")
+                .define("jeiDistinctTrackingDiagnostics", false);
 
         ENABLE_JEI_PARALLEL_ADD_RECIPES = builder
                 .comment("Module 34 (Client, JEI): Parallelize only the per-recipe pre-computation inside RecipeManagerInternal.addRecipes; the merge into shared maps stays sequential in original order. Only namespaces on the allowlist use the parallel path, and categories that fail in a worker are blocked for the rest of the JVM run. Requires restart (mixin toggle read at startup).")

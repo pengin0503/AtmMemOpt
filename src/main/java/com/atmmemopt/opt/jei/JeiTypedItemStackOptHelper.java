@@ -36,7 +36,7 @@ public final class JeiTypedItemStackOptHelper {
     private static final LongAdder CAP_REJECTIONS = new LongAdder();
     private static final LongAdder EVICTIONS = new LongAdder();
 
-    private static volatile int cachedMaxEntries = 131072;
+    private static volatile int cachedMaxEntries = 262144;
     private static volatile boolean configLoaded = false;
 
     private JeiTypedItemStackOptHelper() {
