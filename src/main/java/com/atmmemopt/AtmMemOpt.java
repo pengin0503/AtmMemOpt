@@ -35,6 +35,8 @@ import com.atmmemopt.opt.startup.RecipeParallelDecodeHelper;
 import com.atmmemopt.opt.startup.ReloadProfiler;
 import com.atmmemopt.opt.startup.StartupLogSpamFilter;
 import com.atmmemopt.opt.startup.StartupSampler;
+import com.atmmemopt.opt.startup.TagLoaderPreparseFingerprint;
+import com.atmmemopt.opt.startup.TagLoaderPreparseHelper;
 import com.atmmemopt.opt.storage.RegionCompressionOptHelper;
 import com.atmmemopt.opt.tags.TagEntryOptHelper;
 import com.atmmemopt.opt.text.LiteralContentsOptHelper;
@@ -90,6 +92,8 @@ public class AtmMemOpt {
         RecipeMemoizationHelper.refreshConfig();
         ParallelJsonReloadHelper.refreshConfig();
         DataMapPreparseHelper.refreshConfig();
+        TagLoaderPreparseHelper.refreshConfig();
+        TagLoaderPreparseFingerprint.refreshConfig();
         AetherOptHelper.refreshConfig();
         RegionCompressionOptHelper.applyConfiguredMode();
         // M-06: M38a is applied by a helper rather than a mixin; reflect that in [IO] status.
@@ -131,6 +135,9 @@ public class AtmMemOpt {
                     JeiUidMemoBridge.clearCache();
                 }
             }
+            // M48 diagnostics (default OFF): fingerprint the final merged/bound tag view.
+            // Diagnostic-only read; no TagLoader code is injected and no workers are started.
+            TagLoaderPreparseFingerprint.onTagsUpdated(event.getRegistryAccess());
         });
 
         if (FMLEnvironment.dist == Dist.CLIENT) {
@@ -238,6 +245,8 @@ public class AtmMemOpt {
         RecipeMemoizationHelper.refreshConfig();
         ParallelJsonReloadHelper.refreshConfig();
         DataMapPreparseHelper.refreshConfig();
+        TagLoaderPreparseHelper.refreshConfig();
+        TagLoaderPreparseFingerprint.refreshConfig();
         AetherOptHelper.refreshConfig();
         RegionCompressionOptHelper.applyConfiguredMode();
         if (FMLEnvironment.dist == Dist.CLIENT) {

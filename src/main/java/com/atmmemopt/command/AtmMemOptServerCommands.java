@@ -25,6 +25,8 @@ import com.atmmemopt.opt.startup.RecipeParallelDecodeHelper;
 import com.atmmemopt.opt.startup.ReloadProfiler;
 import com.atmmemopt.opt.startup.StartupLogSpamFilter;
 import com.atmmemopt.opt.startup.StartupSampler;
+import com.atmmemopt.opt.startup.TagLoaderPreparseFingerprint;
+import com.atmmemopt.opt.startup.TagLoaderPreparseHelper;
 import com.atmmemopt.opt.storage.RegionCompressionOptHelper;
 import com.atmmemopt.opt.tags.TagEntryOptHelper;
 import com.atmmemopt.opt.tick.EntityMergeOptHelper;
@@ -407,6 +409,20 @@ public final class AtmMemOptServerCommands {
         )).withStyle(ChatFormatting.GREEN));
 
         sendAndLog(source, logBuf, Component.literal(String.format(
+                "M48 (TagLoader.load file preparse, default OFF): %s | sessions=%d, preparsed=%d, replayed=%d, redone=%d, failed=%d, listingMismatches=%d, abortedSessions=%d, workerTasks=%d | tagFp: %s",
+                formatModuleState("M48", AtmMemOptConfig.ENABLE_TAG_LOADER_LOAD_PREPARSE.get()),
+                TagLoaderPreparseHelper.getSessions(),
+                TagLoaderPreparseHelper.getPreparsedFiles(),
+                TagLoaderPreparseHelper.getReplayedFiles(),
+                TagLoaderPreparseHelper.getRedoneFiles(),
+                TagLoaderPreparseHelper.getFailedFiles(),
+                TagLoaderPreparseHelper.getListingMismatches(),
+                TagLoaderPreparseHelper.getAbortedSessions(),
+                TagLoaderPreparseHelper.getWorkerTasks(),
+                TagLoaderPreparseFingerprint.status()
+        )).withStyle(ChatFormatting.GREEN));
+
+        sendAndLog(source, logBuf, Component.literal(String.format(
                 "M38 (Storage/Disk IO): regionMode=%s (applied=%s), logSpamFilter=%s (suppressed=%d)",
                 RegionCompressionOptHelper.getActiveMode(),
                 RegionCompressionOptHelper.isApplied() ? "ON" : "OFF",
@@ -460,14 +476,15 @@ public final class AtmMemOptServerCommands {
         )).withStyle(ChatFormatting.GREEN));
 
         sendAndLog(source, logBuf, Component.literal(String.format(
-                "[LOAD] %s (%d active) | jsonFilesParallel=%d, aetherSkipped=%d, kubejsScansSkipped=%d, jeistuffSkipped=%d, dataMapReplayed=%d",
+                "[LOAD] %s (%d active) | jsonFilesParallel=%d, aetherSkipped=%d, kubejsScansSkipped=%d, jeistuffSkipped=%d, dataMapReplayed=%d, tagLoaderReplayed=%d",
                 AtmMemOptConfig.ENABLE_LOAD_OPTIMIZATIONS.get() ? "ON" : "OFF",
                 AtmMemOptMixinPlugin.getAppliedCount(com.atmmemopt.OptCategory.LOAD),
                 ParallelJsonReloadHelper.getFilesParsedParallel(),
                 com.atmmemopt.opt.startup.AetherOptHelper.getPreparesSkipped(),
                 KubeJsAssetValidationHelper.getScansSkipped(),
                 ReloadProfiler.getJeiStuffLootSkipped(),
-                DataMapPreparseHelper.getReplayedFiles()
+                DataMapPreparseHelper.getReplayedFiles(),
+                TagLoaderPreparseHelper.getReplayedFiles()
         )).withStyle(ChatFormatting.GREEN));
 
         long logsSuppressed = KubeJsSkipLogHelper.getSuppressedCount()

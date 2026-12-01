@@ -123,6 +123,8 @@ public final class AtmMemOptConfig {
     public static final ModConfigSpec.IntValue PARALLEL_JSON_RELOAD_MIN_FILES;
     public static final ModConfigSpec.BooleanValue ENABLE_DATA_MAP_PREPARSE;
     public static final ModConfigSpec.BooleanValue ENABLE_ADVANCEMENT_PREDECODE;
+    public static final ModConfigSpec.BooleanValue ENABLE_TAG_LOADER_LOAD_PREPARSE;
+    public static final ModConfigSpec.BooleanValue ENABLE_TAG_LOADER_LOAD_PREPARSE_DIAGNOSTICS;
     public static final ModConfigSpec.BooleanValue ENABLE_REGION_COMPRESSION_OPT;
     public static final ModConfigSpec.ConfigValue<String> REGION_COMPRESSION_MODE;
     public static final ModConfigSpec.BooleanValue ENABLE_STARTUP_LOG_SPAM_FILTER;
@@ -595,6 +597,14 @@ public final class AtmMemOptConfig {
         ENABLE_ADVANCEMENT_PREDECODE = builder
                 .comment("Module 47 (World Load / Reload, default OFF): Pre-decode condition-free advancement JSON on the bounded worker pool inside ServerAdvancementManager.apply, then serve those exact decoded values (or the exact cached exception) from the unchanged vanilla loop. Condition-bearing entries, duplicate JSON identities, inputs below the internal minimum, and any worker/interruption/Error doubt fall back to exact vanilla decoding. Requires restart (mixin toggle read at startup). EXPERIMENTAL: keep OFF until an ON/OFF ATM10 parity run matches.")
                 .define("enableAdvancementPredecode", false);
+
+        ENABLE_TAG_LOADER_LOAD_PREPARSE = builder
+                .comment("Module 48 (World Load / Reload, default OFF): Parse tag JSON files on the bounded worker pool before the unchanged sequential TagLoader.load loop replays them in exact pack/file order. Only file parsing is parallel; TagLoader.build (dependency sort + insertion-ordered resolution), replace/removal application, listener order and the reload barrier are unchanged. Small loads, identity mismatches, per-file exceptions and any worker/interruption/Error doubt fall back to the exact stock code path for that item (or the whole load). Requires restart (mixin toggle read at startup). EXPERIMENTAL: keep OFF until an ON/OFF ATM10 parity run matches.")
+                .define("enableTagLoaderLoadPreparse", false);
+
+        ENABLE_TAG_LOADER_LOAD_PREPARSE_DIAGNOSTICS = builder
+                .comment("Module 48 diagnostics (default OFF): Compute and show an order-sensitive SHA-256 fingerprint of the final merged tag view in /atmmemopt status, next to the M48 parsed/redone/failed counters. The fingerprint is fed from TagsUpdatedEvent, not from the TagLoader mixin, so it can be enabled with enableTagLoaderLoadPreparse=false to capture the OFF baseline; ON vs OFF fingerprints must then match. Costs one pass over all bound tags per tag update while enabled. Applied on config reload.")
+                .define("enableTagLoaderLoadPreparseDiagnostics", false);
 
         ENABLE_REGION_COMPRESSION_OPT = builder
                 .comment("Module 38a (Storage / Chunk I/O): Configure MC 1.21.1's native RegionFileVersion for chunk saves (default 'lz4': 5-10x faster chunk save/load CPU & I/O, 100% vanilla-readable).")
