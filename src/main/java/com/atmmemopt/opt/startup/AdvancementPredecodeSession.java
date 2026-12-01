@@ -160,8 +160,7 @@ public final class AdvancementPredecodeSession {
         }
         // A caller already interrupted before the pre-decode: submit nothing, leave the flag
         // clear so the vanilla loop can run, and report that it must be restored afterwards.
-        if (Thread.currentThread().isInterrupted()) {
-            Thread.interrupted();
+        if (Thread.interrupted()) {
             recordAbortedSession();
             return new Build(null, true);
         }
@@ -292,10 +291,11 @@ public final class AdvancementPredecodeSession {
                 }
             } catch (InterruptedException interrupted) {
                 // Abandon the session: cancel every chunk that has not completed, never
-                // interrupt a running chunk, clear the flag for the caller's vanilla fallback.
+                // interrupt a running chunk. The JVM already cleared the interrupt flag
+                // when throwing InterruptedException; Build(null, true) restores it at
+                // RETURN after the vanilla loop runs.
                 cancelNotDone(futures);
                 recordAbortedSession();
-                Thread.interrupted();
                 return new Build(null, true);
             } catch (ExecutionException | CancellationException failure) {
                 cancelNotDone(futures);
@@ -326,7 +326,7 @@ public final class AdvancementPredecodeSession {
     }
 
     private static boolean containsConditionsKey(JsonElement json, int depth) {
-        if (json == null || json.isJsonPrimitive() || json.isJsonNull()) {
+        if (json == null) {
             return false;
         }
         if (depth >= MAX_CONDITION_SCAN_DEPTH) {
