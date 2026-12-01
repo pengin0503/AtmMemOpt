@@ -338,6 +338,14 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
             return applied32 || applied35;
         }
 
+        // Module 46 (World Load / Reload, default OFF): DataMapLoader prepare-only pre-parse.
+        // Gating here means the flag-off path has no injected DataMap code at all and starts
+        // no worker threads. DataMapLoader is a NeoForge class on both physical sides.
+        if (relative.startsWith("datamap.")) {
+            return recordAndReturn("M46",
+                    AtmMemOptConfig.getEarlyBoolean("enableDataMapPreparse", false));
+        }
+
         // Modules 33/34 (Client, JEI): shared registration-window lifecycle mixins.
         // Both JeiRegistrationWindowMixin and JeiStartObserverWindowMixin close M33's UID
         // cache and M34's shared thread pool, so they must apply whenever JEI is present
@@ -444,6 +452,22 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
                     "(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/core/Holder;");
             if (!getBiomeResolved) {
                 markDegraded("M45", "BiomeManager.getBiome(BlockPos) not found");
+            }
+        } else if ("com.atmmemopt.mixin.datamap.DataMapLoaderMixin".equals(mixinClassName)) {
+            // The HEAD pre-parse and the readData replay are both require=0. If either target
+            // disappears on a NeoForge update the module must report DEGRADED rather than
+            // silently doing wasted work or no work.
+            boolean loadResolved = hasMethod(targetClass, "load",
+                    "(Lnet/minecraft/server/packs/resources/ResourceManager;"
+                            + "Lnet/minecraft/util/profiling/ProfilerFiller;)Ljava/util/Map;");
+            boolean readDataResolved = hasMethod(targetClass, "readData",
+                    "(Lnet/minecraft/resources/RegistryOps;"
+                            + "Lnet/neoforged/neoforge/registries/datamaps/DataMapType;"
+                            + "Lnet/minecraft/resources/ResourceKey;"
+                            + "Ljava/util/List;)Ljava/util/List;");
+            if (!loadResolved || !readDataResolved) {
+                markDegraded("M46", "DataMapLoader targets missing (load=" + loadResolved
+                        + ", readData=" + readDataResolved + ")");
             }
         }
     }

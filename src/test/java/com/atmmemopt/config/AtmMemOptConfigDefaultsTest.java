@@ -89,6 +89,12 @@ class AtmMemOptConfigDefaultsTest {
     }
 
     @Test
+    void dataMapPreparseDefaultOff() {
+        assertFalse(AtmMemOptConfig.ENABLE_DATA_MAP_PREPARSE.getDefault(),
+                "M46 is experimental and must stay default-OFF until an ON/OFF parity run passes");
+    }
+
+    @Test
     void palettedContainerOptDefaultOff() {
         assertFalse(AtmMemOptConfig.ENABLE_PALETTED_CONTAINER_OPT.getDefault());
     }

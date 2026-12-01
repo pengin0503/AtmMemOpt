@@ -80,6 +80,7 @@
     "recipe.ContextAwareReloadListenerInvoker",
     "recipe.RecipeManagerAccessor",
     "recipe.RecipeManagerMixin",
+    "datamap.DataMapLoaderMixin",
     "text.StyleAccessor",
     "text.StyleMixin",
     "text.PlainTextContentsInternMixin",
