@@ -123,6 +123,12 @@ class AtmMemOptConfigDefaultsTest {
     }
 
     @Test
+    void postLoadCacheTrimDefaultOn() {
+        assertTrue(AtmMemOptConfig.ENABLE_POST_LOAD_CACHE_TRIM.getDefault(),
+                "Dead-reference-only post-load cache trim has zero behavior change and defaults ON");
+    }
+
+    @Test
     void jeiUidCacheDefaultHasHeadroomForAtm10DistinctUids() {
         assertEquals(262144, AtmMemOptConfig.JEI_UID_CACHE_MAX_ENTRIES.getDefault());
     }

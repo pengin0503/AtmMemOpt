@@ -24,6 +24,7 @@ public class JeiRegistrationWindowMixin {
         // Guard against a pool left over from an aborted previous window.
         JeiParallelAddRecipesHelper.endRegistration();
         JeiUidMemoizationHelper.beginRegistration();
+        JeiTypedItemStackOptHelper.beginRegistration();
     }
 
     @Inject(method = "start()V", at = @At("RETURN"), require = 0)
@@ -39,6 +40,7 @@ public class JeiRegistrationWindowMixin {
     private void atmmemopt$closeRegistrationWindow() {
         JeiParallelAddRecipesHelper.endRegistration();
         JeiUidMemoizationHelper.endRegistration();
+        JeiTypedItemStackOptHelper.endRegistration();
         // M28: JEI's registration phase is the transient-allocation peak for
         // NormalizedTypedItem(Stack) instances. Once registration is over, drop only the
         // cache nodes whose weak referents are already cleared; live entries stay cached.

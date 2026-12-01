@@ -142,6 +142,7 @@ public final class AtmMemOptConfig {
     public static final ModConfigSpec.BooleanValue ENABLE_AETHER_RECIPE_RELOAD_SKIP;
     public static final ModConfigSpec.BooleanValue ENABLE_ORACLE_INDEX_LAZY_EMBEDDINGS;
     public static final ModConfigSpec.BooleanValue ENABLE_BIOME_LOOKUP_CACHE;
+    public static final ModConfigSpec.BooleanValue ENABLE_POST_LOAD_CACHE_TRIM;
 
     private static volatile Map<String, String> earlyValues;
 
@@ -673,6 +674,10 @@ public final class AtmMemOptConfig {
         ENABLE_BIOME_LOOKUP_CACHE = builder
                 .comment("Module 45 ([CPU]): Exact 16-entry direct-mapped ThreadLocal cache on BiomeManager#getBiome(BlockPos) to avoid repeated 8-corner 3D Voronoi calculations for identical coordinates. EARLY-READ FLAG: the mixin plugin reads this value directly from atmmemopt-common.toml before the ModConfigSpec is loaded; changing it in-game/GUI has no effect until restart.")
                 .define("enableBiomeLookupCache", true);
+
+        ENABLE_POST_LOAD_CACHE_TRIM = builder
+                .comment("Modules 12/28 ([RAM]): Trim provably dead weak references from the M12 (ResourceLocation) and M28 (JEI TypedItemStack) intern caches at post-load/registration-end lifecycle points. Default true (dead-reference-only trim has zero behavior change). When false, no trim fires while M12/M28 interning stays active. Applied on config reload.")
+                .define("enablePostLoadCacheTrim", true);
 
         builder.pop();
         SPEC = builder.build();

@@ -41,8 +41,10 @@ public final class JeiTypedItemStackOptHelper {
 
     private static volatile int cachedMaxEntries = 262144;
     private static volatile boolean configLoaded = false;
-    /** Runtime mirror of enableJeiTypedItemStackDedup; trim is a no-op while the module is off. */
+    /** Runtime mirror of RAM + M28 + enablePostLoadCacheTrim; trim is a no-op when false. */
     private static volatile boolean trimEnabled = true;
+    /** Active-burst guard: trim is a no-op while a JEI registration burst is in flight. */
+    private static volatile boolean registrationActive = false;
     private static volatile int lastTrimBefore = 0;
     private static volatile int lastTrimAfter = 0;
 
@@ -56,7 +58,8 @@ public final class JeiTypedItemStackOptHelper {
         try {
             cachedMaxEntries = AtmMemOptConfig.JEI_TYPED_ITEM_STACK_MAX_CACHE_ENTRIES.get();
             trimEnabled = AtmMemOptConfig.ENABLE_RAM_OPTIMIZATIONS.get()
-                    && AtmMemOptConfig.ENABLE_JEI_TYPED_ITEM_STACK_DEDUP.get();
+                    && AtmMemOptConfig.ENABLE_JEI_TYPED_ITEM_STACK_DEDUP.get()
+                    && AtmMemOptConfig.ENABLE_POST_LOAD_CACHE_TRIM.get();
             configLoaded = true;
             drainQueue();
             if (PATCHED_CACHE.size() > cachedMaxEntries) {
@@ -206,19 +209,39 @@ public final class JeiTypedItemStackOptHelper {
         return removed;
     }
 
+    /** Marks the start of a JEI registration burst; {@link #trimClearedEntries()} is a no-op until {@link #endRegistration()}. */
+    public static void beginRegistration() {
+        registrationActive = true;
+    }
+
+    /** Marks the end of a JEI registration burst, allowing subsequent {@link #trimClearedEntries()} calls to run. */
+    public static void endRegistration() {
+        registrationActive = false;
+    }
+
+    public static boolean isRegistrationActive() {
+        return registrationActive;
+    }
+
+    public static boolean isTrimEnabled() {
+        return trimEnabled;
+    }
+
     /**
      * Dead-reference-only trim, intended for the JEI registration-end lifecycle point.
      *
-     * <p>Only entries whose {@link WeakReference#get() referent} is already null may be
-     * removed: those instances are provably unreachable, so dropping the cache node cannot
-     * change any live interning result. A weak ref only reaches {@code get() == null}
-     * before GC enqueues it on some VMs; the bounded sweep closes that gap. A live entry is
-     * never a removal candidate, even when a stale key for the same holder+patch remains.
+     * <p>Only entries whose {@link WeakReference#get() referent} is already null — or, for
+     * patched entries, whose {@code patchRef.get()} is already null so the key can never match
+     * any future lookup — may be removed. Those entries are provably unreachable, so dropping
+     * the cache node cannot change any live interning result. A weak ref only reaches
+     * {@code get() == null} before GC enqueues it on some VMs; the bounded sweep closes that
+     * gap. A live entry is never a removal candidate, even when a stale key for the same
+     * holder+patch remains.
      *
-     * @return number of cleared entries removed (0 when the module is disabled)
+     * @return number of cleared entries removed (0 when trim is disabled or registration is active)
      */
     public static int trimClearedEntries() {
-        if (!trimEnabled) {
+        if (!trimEnabled || registrationActive) {
             return 0;
         }
         int before = PLAIN_CACHE.size() + PATCHED_CACHE.size();
@@ -264,7 +287,7 @@ public final class JeiTypedItemStackOptHelper {
         }
         for (Map.Entry<PatchKey, KeyedPatchedRef> entry : PATCHED_CACHE.entrySet()) {
             KeyedPatchedRef value = entry.getValue();
-            if (value.get() == null && removePatchedIfCurrent(value)) {
+            if ((value.get() == null || value.patch() == null) && removePatchedIfCurrent(value)) {
                 purged++;
             }
         }
