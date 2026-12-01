@@ -228,8 +228,6 @@ public final class AdvancementPredecodeSession {
         }
 
         IdentityHashMap<JsonElement, Outcome> outcomes = new IdentityHashMap<>();
-        boolean workerInterrupted = false;
-        boolean anyError = false;
         int predecoded = 0;
         int errors = 0;
         for (int c = 0; c < chunkCount; c++) {
@@ -249,13 +247,14 @@ public final class AdvancementPredecodeSession {
                         return Build.NONE;
                     }
                     if (outcome.error != null) {
-                        errors++;
-                        if (outcome.error instanceof InterruptedException) {
-                            workerInterrupted = true;
-                        } else if (outcome.error instanceof Error) {
-                            // A JVM-level error may be transient; never replay a partial/uncertain run.
-                            anyError = true;
+                        if (outcome.error instanceof InterruptedException
+                                || outcome.error instanceof Error) {
+                            // An interrupted worker or JVM-level Error means partial/uncertain
+                            // outcomes; fail closed immediately instead of waiting on remaining chunks.
+                            cancelNotDone(futures);
+                            return Build.NONE;
                         }
+                        errors++;
                         // Non-Error worker exceptions are NOT stored in outcomes: lookup(json)
                         // returns null so the calling thread falls back to sequential vanilla
                         // decoding, recovering any parallel-only codec race while preserving exact
@@ -283,11 +282,6 @@ public final class AdvancementPredecodeSession {
                 cancelNotDone(futures);
                 return Build.NONE;
             }
-        }
-
-        if (workerInterrupted || anyError) {
-            // An interrupted worker or JVM-level Error means partial/uncertain outcomes; fail closed.
-            return Build.NONE;
         }
 
         return new Build(new AdvancementPredecodeSession(
