@@ -23,6 +23,7 @@ import net.neoforged.neoforge.registries.RegistryManager;
 import net.neoforged.neoforge.registries.datamaps.DataMapFile;
 import net.neoforged.neoforge.registries.datamaps.DataMapType;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -88,12 +89,31 @@ public abstract class DataMapLoaderMixin {
     private static final ThreadLocal<Boolean> ATMMEMOPT$RESTORE_INTERRUPT =
             ThreadLocal.withInitial(() -> false);
 
+    /**
+     * Re-entrancy guard while {@link #atmmemopt$replayReadData} delegates individual fallback
+     * files in a partially-replayed unit to vanilla {@code readData}.
+     */
+    @Unique
+    private static final ThreadLocal<Boolean> ATMMEMOPT$IN_PARTIAL_FALLBACK =
+            ThreadLocal.withInitial(() -> false);
+
+    @Shadow(remap = false)
+    private static <T, R> List<DataMapFile<T, R>> readData(
+            RegistryOps<JsonElement> ops,
+            DataMapType<R, T> attachmentType,
+            ResourceKey<Registry<R>> registryKey,
+            List<Resource> resources
+    ) {
+        throw new AssertionError();
+    }
+
     @Inject(method = LOAD_METHOD, at = @At("HEAD"), require = 0, remap = false)
     private void atmmemopt$preparseBeforeLoad(
             ResourceManager manager, ProfilerFiller profiler,
             CallbackInfoReturnable<Map> ci) {
         ATMMEMOPT$ACTIVE_PREPARSE.remove();
         ATMMEMOPT$RESTORE_INTERRUPT.remove();
+        ATMMEMOPT$IN_PARTIAL_FALLBACK.remove();
         if (!DataMapPreparseHelper.isEnabled()) {
             return;
         }
@@ -117,10 +137,14 @@ public abstract class DataMapLoaderMixin {
         if (session != null) {
             AtmMemOpt.LOGGER.info(
                     "[AtmMemOpt] M46 DataMap prepare-only pre-parse: cachedUnits={} hookCalls={} "
-                            + "replayedFiles={} misses={} (fallback/skip counts in /atmmemopt status detail)",
-                    session.unitCount(), session.hookCalls(), session.replayedFiles(), session.misses());
+                            + "replayedFiles={} partialUnits={} partialReplayed={} partialFallback={} "
+                            + "misses={} (fallback/skip counts in /atmmemopt status detail)",
+                    session.unitCount(), session.hookCalls(), session.replayedFiles(),
+                    session.partialUnits(), session.partialReplayedFiles(), session.partialFallbackFiles(),
+                    session.misses());
         }
         ATMMEMOPT$ACTIVE_PREPARSE.remove();
+        ATMMEMOPT$IN_PARTIAL_FALLBACK.remove();
         boolean restoreInterrupt = ATMMEMOPT$RESTORE_INTERRUPT.get();
         ATMMEMOPT$RESTORE_INTERRUPT.remove();
         if (restoreInterrupt) {
@@ -129,9 +153,11 @@ public abstract class DataMapLoaderMixin {
     }
 
     /**
-     * Substitutes the pre-parsed list at the pure {@code readData} entry point. The method is
-     * private static and contains no state mutation, so cancelling only this call on a cache
-     * hit is equivalent to the parsed result; on any miss the original body runs unchanged.
+     * Substitutes pre-parsed results at the pure {@code readData} entry point. On a full hit,
+     * returns a fresh mutable list of all pre-parsed entries. On a partial hit (Wave 30),
+     * replays clean slots and delegates each fallback slot to vanilla {@code readData} in
+     * exact original order, preserving vanilla's per-file condition evaluation and error
+     * logging/skip semantics. On a miss, the original body runs unchanged.
      */
     @Inject(method = READ_DATA_METHOD, at = @At("HEAD"), cancellable = true, require = 0, remap = false)
     private static void atmmemopt$replayReadData(
@@ -141,6 +167,9 @@ public abstract class DataMapLoaderMixin {
             List<Resource> resources,
             CallbackInfoReturnable<List> cir
     ) {
+        if (ATMMEMOPT$IN_PARTIAL_FALLBACK.get()) {
+            return;
+        }
         DataMapPreparseSession session = ATMMEMOPT$ACTIVE_PREPARSE.get();
         if (session == null || resources == null) {
             return;
@@ -149,13 +178,41 @@ public abstract class DataMapLoaderMixin {
         // Resource wrappers are recreated by every listResourceStacks() call; the shared
         // PackResources instance plus stack order is the stable input identity.
         List<Object> identityKeys = atmmemopt$identityKeys(resources);
-        List<?> cached = identityKeys != null
-                ? session.findReplay(registryKey, attachmentType, identityKeys)
+        DataMapPreparseSession.ReplayPlan plan = identityKeys != null
+                ? session.findReplayPlan(registryKey, attachmentType, identityKeys)
                 : null;
-        if (cached != null) {
-            session.recordReplay(cached.size());
-            DataMapPreparseHelper.recordReplayedFiles(cached.size());
-            cir.setReturnValue(cached);
+        if (plan != null) {
+            if (!plan.isPartial()) {
+                session.recordReplay(plan.replayedCount());
+                DataMapPreparseHelper.recordReplayedFiles(plan.replayedCount());
+                cir.setReturnValue(plan.toMutableList());
+                return;
+            }
+            List<Object> result = new ArrayList<>(resources.size());
+            for (int i = 0; i < resources.size(); i++) {
+                Object slot = plan.slot(i);
+                if (slot != null) {
+                    result.add(slot);
+                } else {
+                    ATMMEMOPT$IN_PARTIAL_FALLBACK.set(true);
+                    try {
+                        @SuppressWarnings({"rawtypes", "unchecked"})
+                        List<?> single = readData(
+                                ops,
+                                (DataMapType) attachmentType,
+                                (ResourceKey) registryKey,
+                                List.of(resources.get(i)));
+                        if (single != null) {
+                            result.addAll(single);
+                        }
+                    } finally {
+                        ATMMEMOPT$IN_PARTIAL_FALLBACK.remove();
+                    }
+                }
+            }
+            session.recordPartialReplay(plan.replayedCount(), plan.fallbackCount());
+            DataMapPreparseHelper.recordPartialReplay(plan.replayedCount(), plan.fallbackCount());
+            cir.setReturnValue(result);
             return;
         }
         session.recordMiss();
@@ -267,7 +324,7 @@ public abstract class DataMapLoaderMixin {
         DataMapPreparseSession session = new DataMapPreparseSession();
         for (DataMapPreparseHelper.UnitSpec spec : specs) {
             List<Object> parsed = new ArrayList<>(spec.count);
-            boolean ok = true;
+            int cleanCount = 0;
             for (int i = 0; i < spec.count; i++) {
                 DataMapPreparseHelper.Outcome<Object> outcome = batch.outcomes.get(spec.start + i);
                 if (outcome == null || outcome.error != null || outcome.value == null) {
@@ -283,17 +340,18 @@ public abstract class DataMapLoaderMixin {
                             && outcome.error instanceof DataMapPreparseHelper.ConditionFallbackException) {
                         DataMapPreparseHelper.recordConditionFallback();
                     }
-                    ok = false;
-                    break;
+                    // Per-file fallback slot: vanilla readData will execute this file in order.
+                    parsed.add(null);
+                    continue;
                 }
                 parsed.add(outcome.value);
+                cleanCount++;
             }
-            if (ok && session.register(
-                    spec.registryKey, spec.attachmentType, spec.identityKeys, parsed)) {
-                continue;
+            if (cleanCount > 0) {
+                session.register(spec.registryKey, spec.attachmentType, spec.identityKeys, parsed);
             }
-            // Failed units are not registered; the readData HEAD hook counts them as
-            // fallback exactly once when the stock sequential method body runs.
+            // Units with zero clean files are not registered; the readData HEAD hook counts
+            // them as a full fallback once when the stock sequential method body runs.
         }
         DataMapPreparseHelper.recordSessionStarted();
         return session.unitCount() > 0 ? session : null;

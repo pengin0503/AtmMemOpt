@@ -43,6 +43,9 @@ public final class DataMapPreparseHelper {
     private static final LongAdder PREPARSED_FILES = new LongAdder();
     private static final LongAdder REPLAYED_FILES = new LongAdder();
     private static final LongAdder FALLBACK_FILES = new LongAdder();
+    private static final LongAdder PARTIAL_REPLAY_UNITS = new LongAdder();
+    private static final LongAdder PARTIAL_REPLAYED_FILES = new LongAdder();
+    private static final LongAdder PARTIAL_FALLBACK_FILES = new LongAdder();
     private static final LongAdder CONDITION_FALLBACKS = new LongAdder();
     private static final LongAdder SESSIONS = new LongAdder();
     private static final LongAdder ABORTED_SESSIONS = new LongAdder();
@@ -327,6 +330,22 @@ public final class DataMapPreparseHelper {
         }
     }
 
+    /**
+     * Records a partial unit replay: increments total replayed/fallback file counters as well
+     * as the partial-unit-specific counters so partial vs. full replay is directly observable.
+     */
+    public static void recordPartialReplay(int replayedCount, int fallbackCount) {
+        PARTIAL_REPLAY_UNITS.increment();
+        if (replayedCount > 0) {
+            REPLAYED_FILES.add(replayedCount);
+            PARTIAL_REPLAYED_FILES.add(replayedCount);
+        }
+        if (fallbackCount > 0) {
+            FALLBACK_FILES.add(fallbackCount);
+            PARTIAL_FALLBACK_FILES.add(fallbackCount);
+        }
+    }
+
     public static void recordConditionFallback() {
         CONDITION_FALLBACKS.increment();
     }
@@ -352,6 +371,18 @@ public final class DataMapPreparseHelper {
         return FALLBACK_FILES.sum();
     }
 
+    public static long getPartialReplayUnits() {
+        return PARTIAL_REPLAY_UNITS.sum();
+    }
+
+    public static long getPartialReplayedFiles() {
+        return PARTIAL_REPLAYED_FILES.sum();
+    }
+
+    public static long getPartialFallbackFiles() {
+        return PARTIAL_FALLBACK_FILES.sum();
+    }
+
     public static long getConditionFallbacks() {
         return CONDITION_FALLBACKS.sum();
     }
@@ -370,6 +401,9 @@ public final class DataMapPreparseHelper {
         PREPARSED_FILES.reset();
         REPLAYED_FILES.reset();
         FALLBACK_FILES.reset();
+        PARTIAL_REPLAY_UNITS.reset();
+        PARTIAL_REPLAYED_FILES.reset();
+        PARTIAL_FALLBACK_FILES.reset();
         CONDITION_FALLBACKS.reset();
         SESSIONS.reset();
         ABORTED_SESSIONS.reset();

@@ -16,17 +16,70 @@ import java.util.Map;
  * and the caller runs the stock sequential {@code readData}. This is deliberately a
  * pure cache and never a filter.
  *
+ * <p>Wave 30: supports per-file partial replay. A unit's {@code parsed} array may contain
+ * {@code null} slots for files that must fall back to vanilla {@code readData} (e.g.
+ * condition-bearing, guard-tripped, malformed, or worker-failed files) while replaying
+ * all clean sibling slots in exact original order. Units with zero clean files are not
+ * registered so vanilla executes the whole stack in one call.
+ *
  * <p>No Minecraft types are referenced here so the identity/ordering contract can be
  * unit-tested without a game bootstrap.
  */
 public final class DataMapPreparseSession {
+    /**
+     * Matched replay plan for a single {@code (registryKey, attachmentType)} unit.
+     * Non-null slots are pre-parsed values; {@code null} slots must be executed by vanilla
+     * {@code readData} at that exact position.
+     */
+    public static final class ReplayPlan {
+        private final Object[] slots;
+        private final int replayedCount;
+
+        private ReplayPlan(Object[] slots, int replayedCount) {
+            this.slots = slots;
+            this.replayedCount = replayedCount;
+        }
+
+        public int size() {
+            return slots.length;
+        }
+
+        public int replayedCount() {
+            return replayedCount;
+        }
+
+        public int fallbackCount() {
+            return slots.length - replayedCount;
+        }
+
+        public boolean isPartial() {
+            return replayedCount < slots.length;
+        }
+
+        public Object slot(int index) {
+            return slots[index];
+        }
+
+        /**
+         * Returns a fresh mutable list of all slots. Intended for full replays
+         * ({@code !isPartial()}), matching vanilla {@code readData}'s mutable list return.
+         */
+        public List<Object> toMutableList() {
+            List<Object> copy = new ArrayList<>(slots.length);
+            Collections.addAll(copy, slots);
+            return copy;
+        }
+    }
+
     private static final class Unit {
         private final Object[] resources;
-        private final List<?> parsed;
+        private final Object[] parsed;
+        private final int replayedCount;
 
-        private Unit(Object[] resources, List<?> parsed) {
+        private Unit(Object[] resources, Object[] parsed, int replayedCount) {
             this.resources = resources;
             this.parsed = parsed;
+            this.replayedCount = replayedCount;
         }
     }
 
@@ -34,6 +87,9 @@ public final class DataMapPreparseSession {
 
     private int hookCalls;
     private int replayedFiles;
+    private int partialUnits;
+    private int partialReplayedFiles;
+    private int partialFallbackFiles;
     private int misses;
 
     public void recordHookCall() {
@@ -42,6 +98,15 @@ public final class DataMapPreparseSession {
 
     public void recordReplay(int count) {
         replayedFiles += Math.max(0, count);
+    }
+
+    public void recordPartialReplay(int replayedCount, int fallbackCount) {
+        partialUnits++;
+        int replayed = Math.max(0, replayedCount);
+        int fallback = Math.max(0, fallbackCount);
+        replayedFiles += replayed;
+        partialReplayedFiles += replayed;
+        partialFallbackFiles += fallback;
     }
 
     public void recordMiss() {
@@ -56,35 +121,54 @@ public final class DataMapPreparseSession {
         return replayedFiles;
     }
 
+    public int partialUnits() {
+        return partialUnits;
+    }
+
+    public int partialReplayedFiles() {
+        return partialReplayedFiles;
+    }
+
+    public int partialFallbackFiles() {
+        return partialFallbackFiles;
+    }
+
     public int misses() {
         return misses;
     }
 
     /**
-     * Registers a fully successful unit. {@code identityKeys} must be stable tokens for
+     * Registers a full or partial unit. {@code identityKeys} must be stable tokens for
      * the exact resource stack (in production, the shared {@code PackResources} instances),
-     * not freshly-created wrappers. Returns false (and stores nothing) when the two lists
-     * are not the same size, which would make replay ambiguous.
+     * not freshly-created wrappers. {@code null} elements in {@code parsed} mark per-file
+     * vanilla fallback slots. Returns false (and stores nothing) when the two lists are not
+     * the same size, are empty, or have zero non-null pre-parsed entries.
      */
     public boolean register(Object registryKey, Object attachmentType, List<?> identityKeys, List<?> parsed) {
         if (registryKey == null || attachmentType == null || identityKeys == null || parsed == null
-                || identityKeys.size() != parsed.size()) {
+                || identityKeys.isEmpty() || identityKeys.size() != parsed.size()) {
             return false;
         }
-        // Null-tolerant copy: List.copyOf would throw on a null element, and a buggy
-        // codec can legitimately decode to null. A null value is stored, never trusted
-        // for replay without the caller's error checks.
-        Unit unit = new Unit(identityKeys.toArray(),
-                Collections.unmodifiableList(new ArrayList<>(parsed)));
+        Object[] slots = parsed.toArray();
+        int replayedCount = 0;
+        for (Object slot : slots) {
+            if (slot != null) {
+                replayedCount++;
+            }
+        }
+        if (replayedCount == 0) {
+            return false;
+        }
+        Unit unit = new Unit(identityKeys.toArray(), slots, replayedCount);
         units.computeIfAbsent(registryKey, ignored -> new IdentityHashMap<>()).put(attachmentType, unit);
         return true;
     }
 
     /**
-     * Returns the ordered pre-parsed list only when the caller's resource stack identity
-     * tokens are identity- and order-identical to the unit that was pre-parsed; otherwise null.
+     * Returns the replay plan (full or partial) when the caller's resource stack identity
+     * tokens are identity- and order-identical to the pre-parsed unit; otherwise {@code null}.
      */
-    public List<?> findReplay(Object registryKey, Object attachmentType, List<?> identityKeys) {
+    public ReplayPlan findReplayPlan(Object registryKey, Object attachmentType, List<?> identityKeys) {
         if (registryKey == null || attachmentType == null || identityKeys == null) {
             return null;
         }
@@ -101,7 +185,20 @@ public final class DataMapPreparseSession {
                 return null;
             }
         }
-        return new ArrayList<>(unit.parsed);
+        return new ReplayPlan(unit.parsed, unit.replayedCount);
+    }
+
+    /**
+     * Returns a fresh mutable list of pre-parsed values only when the unit is identity- and
+     * order-identical AND every file in the unit succeeded (full replay). Returns {@code null}
+     * on a miss or when the unit requires partial vanilla fallback.
+     */
+    public List<?> findReplay(Object registryKey, Object attachmentType, List<?> identityKeys) {
+        ReplayPlan plan = findReplayPlan(registryKey, attachmentType, identityKeys);
+        if (plan == null || plan.isPartial()) {
+            return null;
+        }
+        return plan.toMutableList();
     }
 
     /** Diagnostic: stored identity-token count for a unit, or -1 when absent. */
