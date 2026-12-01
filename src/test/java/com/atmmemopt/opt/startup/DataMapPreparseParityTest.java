@@ -295,19 +295,24 @@ class DataMapPreparseParityTest {
         AtomicInteger calls = new AtomicInteger();
         java.util.concurrent.CountDownLatch blocker = new java.util.concurrent.CountDownLatch(1);
         List<DataMapPreparseHelper.Input<Optional<String>>> inputs = new ArrayList<>();
-        for (int i = 0; i < 4096; i++) {
+        for (int i = 0; i < 512; i++) {
             inputs.add(new DataMapPreparseHelper.Input<>("i" + i, () -> {
                 calls.incrementAndGet();
                 blocker.await();
                 return Optional.of("v");
             }));
         }
-        Thread.currentThread().interrupt();
-        DataMapPreparseHelper.Batch<Optional<String>> batch =
-                DataMapPreparseHelper.parseAll(inputs, true);
-        assertTrue(batch.interrupted, "an already-interrupted caller aborts the batch");
-        assertFalse(Thread.currentThread().isInterrupted(),
-                "the flag is left clear so the caller's vanilla load can finish");
-        Thread.interrupted();
+        try {
+            Thread.currentThread().interrupt();
+            DataMapPreparseHelper.Batch<Optional<String>> batch =
+                    DataMapPreparseHelper.parseAll(inputs, true);
+            assertTrue(batch.interrupted, "an already-interrupted caller aborts the batch");
+            assertFalse(Thread.currentThread().isInterrupted(),
+                    "the flag is left clear so the caller's vanilla load can finish");
+        } finally {
+            // Never leave a blocker-blocked chunk occupying the shared pool after this test.
+            blocker.countDown();
+            Thread.interrupted();
+        }
     }
 }

@@ -205,11 +205,13 @@ public final class DataMapPreparseHelper {
                 }
             } catch (InterruptedException ie) {
                 interrupted = true;
-                // Stop the remaining workers; the caller aborts the pre-parse session entirely.
-                for (int j = c; j < chunkCount; j++) {
-                    Future<Outcome<T>[]> pending = futures.get(j);
-                    if (pending != null) {
-                        pending.cancel(true);
+                // The caller aborts the pre-parse session entirely. Cancel every chunk future
+                // that has not completed yet so a queued chunk can never start. Running chunks
+                // are not interrupted (cancel(false)), because a parser may still be finishing
+                // and the caller must be able to run its vanilla sequential fallback cleanly.
+                for (Future<Outcome<T>[]> pending : futures) {
+                    if (pending != null && !pending.isDone()) {
+                        pending.cancel(false);
                     }
                 }
                 for (int i = start; i < end; i++) {

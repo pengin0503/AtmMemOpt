@@ -97,6 +97,8 @@ sourceSets {
 
 tasks.named('test', Test) {
     useJUnitPlatform()
+    // Per-test-task timeout safety net (Gradle Test.timeout, Duration property, Gradle 8.11.1).
+    timeout = java.time.Duration.ofMinutes(10)
 }
 
 tasks.withType(ProcessResources).configureEach {
