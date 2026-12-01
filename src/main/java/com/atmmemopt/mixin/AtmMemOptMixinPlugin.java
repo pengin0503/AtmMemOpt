@@ -235,13 +235,13 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
             return recordAndReturn("M15", AtmMemOptConfig.getEarlyBoolean("enableBakedQuadVertexDedup", true));
         }
 
-        // Module 48 (World Load / Reload, default OFF): TagLoader.load file preparse.
+        // Module 48 (World Load / Reload, default ON): TagLoader.load file preparse.
         // Gating here means the flag-off path has no injected tag-load code at all and starts
         // no worker threads. TagLoader is a vanilla class present on both physical sides.
         // Must precede the generic tags.* branch below (which gates Module 16).
         if (relative.equals("tags.TagLoaderLoadPreparseMixin")) {
             return recordAndReturn("M48",
-                    AtmMemOptConfig.getEarlyBoolean("enableTagLoaderLoadPreparse", false));
+                    AtmMemOptConfig.getEarlyBoolean("enableTagLoaderLoadPreparse", true));
         }
 
         // Module 16: TagEntry interning

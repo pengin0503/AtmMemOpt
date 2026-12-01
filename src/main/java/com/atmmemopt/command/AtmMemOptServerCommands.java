@@ -422,13 +422,14 @@ public final class AtmMemOptServerCommands {
         )).withStyle(ChatFormatting.GREEN));
 
         sendAndLog(source, logBuf, Component.literal(String.format(
-                "M48 (TagLoader.load file preparse, default OFF): %s | sessions=%d, preparsed=%d, replayed=%d, redone=%d, failed=%d, listingMismatches=%d, abortedSessions=%d, workerTasks=%d | tagFp: %s",
+                "M48 (TagLoader.load file preparse, default ON): %s | sessions=%d, preparsed=%d, replayed=%d, redone=%d, failed=%d, conditionFallbacks=%d, listingMismatches=%d, abortedSessions=%d, workerTasks=%d | tagFp: %s",
                 formatModuleState("M48", AtmMemOptConfig.ENABLE_TAG_LOADER_LOAD_PREPARSE.get()),
                 TagLoaderPreparseHelper.getSessions(),
                 TagLoaderPreparseHelper.getPreparsedFiles(),
                 TagLoaderPreparseHelper.getReplayedFiles(),
                 TagLoaderPreparseHelper.getRedoneFiles(),
                 TagLoaderPreparseHelper.getFailedFiles(),
+                TagLoaderPreparseHelper.getConditionFallbacks(),
                 TagLoaderPreparseHelper.getListingMismatches(),
                 TagLoaderPreparseHelper.getAbortedSessions(),
                 TagLoaderPreparseHelper.getWorkerTasks(),

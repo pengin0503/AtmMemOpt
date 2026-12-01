@@ -43,6 +43,7 @@ public final class TagLoaderPreparseHelper {
     private static final LongAdder REPLAYED_FILES = new LongAdder();
     private static final LongAdder REDONE_FILES = new LongAdder();
     private static final LongAdder FAILED_FILES = new LongAdder();
+    private static final LongAdder CONDITION_FALLBACKS = new LongAdder();
     private static final LongAdder SESSIONS = new LongAdder();
     private static final LongAdder ABORTED_SESSIONS = new LongAdder();
     private static final LongAdder LISTING_MISMATCHES = new LongAdder();
@@ -109,7 +110,7 @@ public final class TagLoaderPreparseHelper {
                 // fall through to the early file read
             }
         }
-        enabled = AtmMemOptConfig.getEarlyBoolean("enableTagLoaderLoadPreparse", false);
+        enabled = AtmMemOptConfig.getEarlyBoolean("enableTagLoaderLoadPreparse", true);
         diagnostics = AtmMemOptConfig.getEarlyBoolean("enableTagLoaderLoadPreparseDiagnostics", false);
     }
 
@@ -278,6 +279,12 @@ public final class TagLoaderPreparseHelper {
         }
     }
 
+    public static void recordConditionFallbacks(int count) {
+        if (count > 0) {
+            CONDITION_FALLBACKS.add(count);
+        }
+    }
+
     public static void recordListingMismatch() {
         LISTING_MISMATCHES.increment();
     }
@@ -307,6 +314,10 @@ public final class TagLoaderPreparseHelper {
         return FAILED_FILES.sum();
     }
 
+    public static long getConditionFallbacks() {
+        return CONDITION_FALLBACKS.sum();
+    }
+
     public static long getSessions() {
         return SESSIONS.sum();
     }
@@ -326,6 +337,7 @@ public final class TagLoaderPreparseHelper {
         REPLAYED_FILES.reset();
         REDONE_FILES.reset();
         FAILED_FILES.reset();
+        CONDITION_FALLBACKS.reset();
         SESSIONS.reset();
         ABORTED_SESSIONS.reset();
         LISTING_MISMATCHES.reset();

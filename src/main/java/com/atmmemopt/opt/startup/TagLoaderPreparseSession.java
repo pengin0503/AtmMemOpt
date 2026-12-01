@@ -1,6 +1,8 @@
 package com.atmmemopt.opt.startup;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.mojang.serialization.Dynamic;
 import com.mojang.serialization.JsonOps;
@@ -9,6 +11,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.tags.TagFile;
+import net.neoforged.neoforge.common.conditions.ConditionalOps;
 
 import java.io.BufferedReader;
 import java.io.Reader;
@@ -44,28 +47,41 @@ import java.util.function.Supplier;
  * entries, source-pack ids and map insertion order. Nothing here mutates any Minecraft state.
  */
 public final class TagLoaderPreparseSession {
-    /** One resource's immutable parse outcome. Exactly one of value/error is meaningful. */
+    /**
+     * Recursion depth cap for {@link #containsConditionsKey(JsonElement)}. Deeper JSON structures
+     * fail closed to {@code true} (routed to sequential vanilla decode) rather than risking
+     * stack overflow or missing a nested condition.
+     */
+    static final int MAX_CONDITION_SCAN_DEPTH = 64;
+
+    /** One resource's immutable parse outcome. Exactly one of value/error/conditionBearing is meaningful. */
     public static final class Outcome {
         public final JsonElement json;
         public final TagFile tagFile;
         public final Throwable error;
+        public final boolean conditionBearing;
 
-        private Outcome(JsonElement json, TagFile tagFile, Throwable error) {
+        private Outcome(JsonElement json, TagFile tagFile, Throwable error, boolean conditionBearing) {
             this.json = json;
             this.tagFile = tagFile;
             this.error = error;
+            this.conditionBearing = conditionBearing;
         }
 
         static Outcome ok(JsonElement json, TagFile tagFile) {
-            return new Outcome(json, tagFile, null);
+            return new Outcome(json, tagFile, null, false);
         }
 
         static Outcome fail(Throwable error) {
-            return new Outcome(null, null, error);
+            return new Outcome(null, null, error, false);
+        }
+
+        static Outcome conditionBearing() {
+            return new Outcome(null, null, null, true);
         }
 
         public boolean replayable() {
-            return error == null && json != null && tagFile != null;
+            return !conditionBearing && error == null && json != null && tagFile != null;
         }
     }
 
@@ -83,14 +99,22 @@ public final class TagLoaderPreparseSession {
         }
     }
 
-    /** A successfully parsed pair; package-visible so tests can use the parser seam. */
+    /** A successfully parsed pair (or condition-bearing sentinel); package-visible for test seams. */
     public static final class Parsed {
+        static final Parsed CONDITION_BEARING = new Parsed(null, null, true);
+
         public final JsonElement json;
         public final TagFile tagFile;
+        public final boolean conditionBearing;
 
         Parsed(JsonElement json, TagFile tagFile) {
+            this(json, tagFile, false);
+        }
+
+        private Parsed(JsonElement json, TagFile tagFile, boolean conditionBearing) {
             this.json = json;
             this.tagFile = tagFile;
+            this.conditionBearing = conditionBearing;
         }
     }
 
@@ -98,6 +122,12 @@ public final class TagLoaderPreparseSession {
     @FunctionalInterface
     interface Parser {
         Parsed parse(Resource resource) throws Exception;
+    }
+
+    /** Codec decode seam used by {@link #parseTagFile(Resource, TagFileDecoder)} for tests. */
+    @FunctionalInterface
+    interface TagFileDecoder {
+        TagFile decode(JsonElement json) throws Exception;
     }
 
     /** BufferedReader wrapper that carries the exact per-file outcome to the JSON hook. */
@@ -120,6 +150,7 @@ public final class TagLoaderPreparseSession {
     private final int totalResources;
     private final int preParsed;
     private final int failed;
+    private final int conditionFallbacks;
 
     private boolean replayDisabled;
     private int listingChecks;
@@ -133,13 +164,15 @@ public final class TagLoaderPreparseSession {
     private TagLoaderPreparseSession(Map<ResourceLocation, List<Resource>> listing,
                                      IdentityHashMap<Resource, Outcome> byResource,
                                      IdentityHashMap<JsonElement, Outcome> byJson,
-                                     int totalResources, int preParsed, int failed) {
+                                     int totalResources, int preParsed, int failed,
+                                     int conditionFallbacks) {
         this.listing = listing;
         this.byResource = byResource;
         this.byJson = byJson;
         this.totalResources = totalResources;
         this.preParsed = preParsed;
         this.failed = failed;
+        this.conditionFallbacks = conditionFallbacks;
     }
 
     /**
@@ -185,6 +218,7 @@ public final class TagLoaderPreparseSession {
         // and report that the mixin must restore it after the load completes.
         if (Thread.currentThread().isInterrupted()) {
             Thread.interrupted();
+            TagLoaderPreparseHelper.recordSessionAborted();
             return new Build(null, true);
         }
 
@@ -202,25 +236,27 @@ public final class TagLoaderPreparseSession {
             }
         }
 
-        List<Resource> resources = new ArrayList<>(total);
+        List<Resource> submittedResources = new ArrayList<>(total);
         List<TagLoaderPreparseHelper.Input<Parsed>> inputs = new ArrayList<>(total);
+        int failed = 0;
         for (Map.Entry<ResourceLocation, List<Resource>> entry : ordered.entrySet()) {
             List<Resource> stack = entry.getValue();
             if (stack == null) {
                 continue;
             }
             for (Resource resource : stack) {
-                resources.add(resource);
                 if (resource == null) {
-                    inputs.add(new TagLoaderPreparseHelper.Input<>(
-                            entry.getKey() + "|<null>", () -> {
-                                throw new IllegalStateException("Null tag resource in listing");
-                            }));
-                } else {
-                    inputs.add(new TagLoaderPreparseHelper.Input<>(
-                            entry.getKey() + "|" + resource.sourcePackId(),
-                            () -> parser.parse(resource)));
+                    failed++;
+                    continue;
                 }
+                if (identityCounts.getOrDefault(resource, 0) != 1) {
+                    // Ambiguous identity: skip worker submission so the vanilla body handles it stock.
+                    continue;
+                }
+                submittedResources.add(resource);
+                inputs.add(new TagLoaderPreparseHelper.Input<>(
+                        entry.getKey() + "|" + resource.sourcePackId(),
+                        () -> parser.parse(resource)));
             }
         }
 
@@ -251,22 +287,42 @@ public final class TagLoaderPreparseSession {
 
         IdentityHashMap<Resource, Outcome> byResource = new IdentityHashMap<>();
         IdentityHashMap<JsonElement, Outcome> byJson = new IdentityHashMap<>();
+        IdentityHashMap<JsonElement, Resource> jsonOwner = new IdentityHashMap<>();
+        IdentityHashMap<JsonElement, Boolean> collidingJson = new IdentityHashMap<>();
         int preParsed = 0;
-        int failed = 0;
-        for (int i = 0; i < resources.size(); i++) {
-            Resource resource = resources.get(i);
-            if (resource == null) {
-                failed++;
-                continue;
-            }
-            if (identityCounts.getOrDefault(resource, 0) != 1) {
-                // Ambiguous identity: leave it unstored so the vanilla body handles it stock.
-                continue;
-            }
+        int conditionFallbacks = 0;
+        for (int i = 0; i < submittedResources.size(); i++) {
+            Resource resource = submittedResources.get(i);
             TagLoaderPreparseHelper.Outcome<Parsed> outcome = batch.outcomes.get(i);
             Parsed parsed = outcome == null ? null : outcome.value;
+            if (outcome != null && outcome.error == null && parsed != null && parsed.conditionBearing) {
+                conditionFallbacks++;
+                byResource.put(resource, Outcome.conditionBearing());
+                continue;
+            }
             if (outcome != null && outcome.error == null && parsed != null
                     && parsed.json != null && parsed.tagFile != null) {
+                if (collidingJson.containsKey(parsed.json)) {
+                    failed++;
+                    byResource.put(resource, Outcome.fail(
+                            new IllegalStateException("Ambiguous JsonElement identity")));
+                    continue;
+                }
+                Resource previousOwner = jsonOwner.putIfAbsent(parsed.json, resource);
+                if (previousOwner != null) {
+                    collidingJson.put(parsed.json, Boolean.TRUE);
+                    byJson.remove(parsed.json);
+                    Outcome previousOutcome = byResource.put(previousOwner, Outcome.fail(
+                            new IllegalStateException("Ambiguous JsonElement identity")));
+                    if (previousOutcome != null && previousOutcome.replayable()) {
+                        preParsed--;
+                        failed++;
+                    }
+                    failed++;
+                    byResource.put(resource, Outcome.fail(
+                            new IllegalStateException("Ambiguous JsonElement identity")));
+                    continue;
+                }
                 Outcome sessionOutcome = Outcome.ok(parsed.json, parsed.tagFile);
                 byResource.put(resource, sessionOutcome);
                 byJson.put(parsed.json, sessionOutcome);
@@ -282,22 +338,76 @@ public final class TagLoaderPreparseSession {
 
         TagLoaderPreparseHelper.recordPreparsedFiles(preParsed);
         TagLoaderPreparseHelper.recordFailedFiles(failed);
+        TagLoaderPreparseHelper.recordConditionFallbacks(conditionFallbacks);
         if (preParsed == 0) {
             // Nothing can replay: do not publish a session (and do not claim any work).
             TagLoaderPreparseHelper.recordSessionAborted();
             return Build.NONE;
         }
         return new Build(new TagLoaderPreparseSession(
-                ordered, byResource, byJson, total, preParsed, failed), false);
+                ordered, byResource, byJson, total, preParsed, failed, conditionFallbacks), false);
     }
 
-    /** The exact vanilla per-file body. */
+    /**
+     * The exact vanilla per-file body, with prevention-first condition pre-screening before
+     * {@link TagFile#CODEC} is ever invoked on a worker thread.
+     */
     static Parsed parseTagFile(Resource resource) throws Exception {
+        return parseTagFile(resource, TagLoaderPreparseSession::decodeTagFile);
+    }
+
+    /** Testable overload with an explicit decoder seam. */
+    static Parsed parseTagFile(Resource resource, TagFileDecoder decoder) throws Exception {
         try (Reader reader = resource.openAsReader()) {
             JsonElement json = JsonParser.parseReader(reader);
-            TagFile tagFile = TagFile.CODEC.parse(new Dynamic<>(JsonOps.INSTANCE, json)).getOrThrow();
+            if (containsConditionsKey(json)) {
+                return Parsed.CONDITION_BEARING;
+            }
+            TagFile tagFile = decoder.decode(json);
             return new Parsed(json, tagFile);
         }
+    }
+
+    private static TagFile decodeTagFile(JsonElement json) {
+        return TagFile.CODEC.parse(new Dynamic<>(JsonOps.INSTANCE, json)).getOrThrow();
+    }
+
+    /**
+     * Returns {@code true} if {@code json} contains NeoForge's {@code neoforge:conditions} key at
+     * any depth (top-level or nested inside objects/arrays). Fails closed to {@code true} if the
+     * recursion depth exceeds {@link #MAX_CONDITION_SCAN_DEPTH}.
+     */
+    static boolean containsConditionsKey(JsonElement json) {
+        return containsConditionsKey(json, 0);
+    }
+
+    private static boolean containsConditionsKey(JsonElement json, int depth) {
+        if (json == null) {
+            return false;
+        }
+        if (depth >= MAX_CONDITION_SCAN_DEPTH) {
+            return true;
+        }
+        if (json instanceof JsonObject obj) {
+            if (obj.has(ConditionalOps.DEFAULT_CONDITIONS_KEY)) {
+                return true;
+            }
+            for (Map.Entry<String, JsonElement> entry : obj.entrySet()) {
+                if (containsConditionsKey(entry.getValue(), depth + 1)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (json instanceof JsonArray arr) {
+            for (JsonElement element : arr) {
+                if (containsConditionsKey(element, depth + 1)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        return false;
     }
 
     /**
@@ -357,11 +467,15 @@ public final class TagLoaderPreparseSession {
     }
 
     /**
-     * Marks a reader with its per-file outcome when replayable. A null/failed/missing outcome
-     * returns the plain reader unchanged, so the exact stock body re-reads and re-decodes that
-     * file (including vanilla's per-file catch/log/skip semantics).
+     * Marks a reader with its per-file outcome when replayable. A null/failed/condition-bearing/
+     * missing outcome (or a disabled session) returns the plain reader unchanged, so the exact
+     * stock body re-reads and re-decodes that file (including vanilla's per-file catch/log/skip
+     * semantics).
      */
     public BufferedReader markReader(Resource resource, BufferedReader reader) {
+        if (replayDisabled) {
+            return reader;
+        }
         Outcome outcome = resource == null ? null : byResource.get(resource);
         if (outcome == null) {
             misses++;
@@ -381,7 +495,7 @@ public final class TagLoaderPreparseSession {
      */
     public static JsonElement replayJson(TagLoaderPreparseSession session, Reader reader,
                                          Supplier<JsonElement> stockParse) {
-        if (session != null && reader instanceof MarkedReader marked) {
+        if (session != null && !session.replayDisabled && reader instanceof MarkedReader marked) {
             session.jsonHookCalls++;
             Outcome outcome = marked.outcome();
             if (outcome != null && outcome.replayable()) {
@@ -393,14 +507,16 @@ public final class TagLoaderPreparseSession {
 
     /**
      * Mirrors the mixin's {@code TagFile.CODEC.parse} wrapper. Returns the cached immutable
-     * {@link TagFile} only when this is the exact codec and the exact cached JSON identity;
-     * otherwise {@code null} (caller runs the original decode).
+     * {@link TagFile} only when this is the exact codec, exact {@link JsonOps#INSTANCE}, and
+     * the exact cached JSON identity; otherwise {@code null} (caller runs the original decode).
      */
     public static TagFile replayTagFileOrNull(TagLoaderPreparseSession session, Object codec, Object input) {
-        if (session == null || codec != TagFile.CODEC) {
+        if (session == null || session.replayDisabled || codec != TagFile.CODEC) {
             return null;
         }
-        if (!(input instanceof Dynamic dynamic) || !(dynamic.getValue() instanceof JsonElement json)) {
+        if (!(input instanceof Dynamic<?> dynamic)
+                || dynamic.getOps() != JsonOps.INSTANCE
+                || !(dynamic.getValue() instanceof JsonElement json)) {
             return null;
         }
         Outcome outcome = session.byJson.get(json);
@@ -428,6 +544,10 @@ public final class TagLoaderPreparseSession {
 
     public int failedCount() {
         return failed;
+    }
+
+    public int conditionFallbacksCount() {
+        return conditionFallbacks;
     }
 
     public int listingChecks() {

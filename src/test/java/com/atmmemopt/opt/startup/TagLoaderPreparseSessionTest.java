@@ -118,6 +118,14 @@ class TagLoaderPreparseSessionTest {
         // Replay stays disabled even if the next listing happens to look right.
         assertSame(fresh, session.replayListingOr(fresh));
         assertEquals(1, session.listingMismatches(), "the mismatch is sticky and counted once");
+
+        // Once replay is disabled, even a pre-scanned Resource instance must not be marked.
+        try (BufferedReader reader = a1.openAsReader()) {
+            assertSame(reader, session.markReader(a1, reader),
+                    "disabled session must never mark a reader even if Resource identity matches");
+        } catch (Exception e) {
+            throw new AssertionError(e);
+        }
     }
 
     @Test
@@ -218,6 +226,7 @@ class TagLoaderPreparseSessionTest {
 
     @Test
     void workerInterruptionOrErrorDiscardsTheWholeSession() {
+        TagLoaderPreparseHelper.resetDiag();
         TagLoaderTestFixtures.FakeResourceManager manager = managerWith(
                 TagLoaderPreparseHelper.MIN_ENTRIES, "pack", "{\"values\":[\"test:a\"]}");
         Map<ResourceLocation, List<Resource>> listing = manager.listOnce();
@@ -228,12 +237,14 @@ class TagLoaderPreparseSessionTest {
                 });
         assertNull(interrupted.session, "an interrupted worker must discard the session");
         assertFalse(interrupted.restoreInterrupt);
+        assertEquals(1L, TagLoaderPreparseHelper.getAbortedSessions());
 
         TagLoaderPreparseSession.Build errored = TagLoaderPreparseSession.build(
                 listing, true, resource -> {
                     throw new AssertionError("synthetic JVM error");
                 });
         assertNull(errored.session, "a captured Error must discard the session");
+        assertEquals(2L, TagLoaderPreparseHelper.getAbortedSessions());
 
         // The same listing still loads through the exact stock path (all resources are valid).
         assertEquals(TagLoaderPreparseHelper.MIN_ENTRIES,

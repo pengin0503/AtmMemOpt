@@ -109,7 +109,7 @@ class AtmMemOptMixinPluginVerificationTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void tagLoaderLoadPreparseMixinGatesOnItsOwnDefaultOffFlag() throws Exception {
+    void tagLoaderLoadPreparseMixinGatesOnItsOwnDefaultOnFlag() throws Exception {
         java.lang.reflect.Field early =
                 com.atmmemopt.config.AtmMemOptConfig.class.getDeclaredField("earlyValues");
         early.setAccessible(true);
@@ -129,6 +129,12 @@ class AtmMemOptMixinPluginVerificationTest {
             assertFalse(AtmMemOptMixinPlugin.isModuleApplied("M48"));
             assertFalse(AtmMemOptMixinPlugin.isModuleApplied("M16"),
                     "the generic tags.* M16 branch must not claim M48");
+
+            // Absent key uses the default (ON).
+            early.set(null, java.util.Map.of());
+            assertTrue(plugin.shouldApplyMixin("net/minecraft/tags/TagLoader", mixin),
+                    "default (absent config key) must apply M48");
+            assertTrue(AtmMemOptMixinPlugin.isModuleApplied("M48"));
 
             early.set(null, java.util.Map.of("enableTagLoaderLoadPreparse", "true"));
             assertTrue(plugin.shouldApplyMixin("net/minecraft/tags/TagLoader", mixin));
