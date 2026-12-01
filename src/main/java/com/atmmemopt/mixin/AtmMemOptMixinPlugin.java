@@ -342,7 +342,7 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
         if (relative.equals("recipe.ContextAwareReloadListenerInvoker")) {
             boolean applied32 = AtmMemOptConfig.getEarlyBoolean("enableParallelRecipeDecode", true);
             boolean applied35 = AtmMemOptConfig.getEarlyBoolean("enableRecipeMemoization", true);
-            boolean applied46 = AtmMemOptConfig.getEarlyBoolean("enableDataMapPreparse", false);
+            boolean applied46 = AtmMemOptConfig.getEarlyBoolean("enableDataMapPreparse", true);
             boolean applied47 = AtmMemOptConfig.getEarlyBoolean("enableAdvancementPredecode", false);
             return applied32 || applied35 || applied46 || applied47;
         }
@@ -358,12 +358,12 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
             return applied32 || applied35;
         }
 
-        // Module 46 (World Load / Reload, default OFF): DataMapLoader prepare-only pre-parse.
+        // Module 46 (World Load / Reload, default ON): DataMapLoader prepare-only pre-parse.
         // Gating here means the flag-off path has no injected DataMap code at all and starts
         // no worker threads. DataMapLoader is a NeoForge class on both physical sides.
         if (relative.startsWith("datamap.")) {
             return recordAndReturn("M46",
-                    AtmMemOptConfig.getEarlyBoolean("enableDataMapPreparse", false));
+                    AtmMemOptConfig.getEarlyBoolean("enableDataMapPreparse", true));
         }
 
         // Module 47 (World Load / Reload, default OFF): ServerAdvancementManager.apply

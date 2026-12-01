@@ -66,4 +66,20 @@ class DataMapPreparseSessionTest {
         assertEquals(List.of("one"), session.findReplay("r1", "a", resources));
         assertEquals(List.of("two"), session.findReplay("r2", "a", resources));
     }
+
+    @Test
+    void findReplayReturnsFreshMutableListMatchingVanillaReadData() {
+        DataMapPreparseSession session = new DataMapPreparseSession();
+        List<Object> resources = List.of(new Object());
+        assertTrue(session.register("r1", "a", resources, List.of("one")));
+
+        @SuppressWarnings("unchecked")
+        List<Object> first = (List<Object>) session.findReplay("r1", "a", resources);
+        first.add("mutated");
+        assertEquals(List.of("one", "mutated"), first);
+
+        List<?> second = session.findReplay("r1", "a", resources);
+        assertEquals(List.of("one"), second,
+                "mutating a replayed list must not corrupt the cached unit");
+    }
 }

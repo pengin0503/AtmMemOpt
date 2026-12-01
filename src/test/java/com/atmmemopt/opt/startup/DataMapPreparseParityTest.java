@@ -317,4 +317,90 @@ class DataMapPreparseParityTest {
             Thread.interrupted();
         }
     }
+
+    @Test
+    void containsConditionsKeyDetectsTopLevelAndNestedConditions() {
+        JsonElement plain = JsonParser.parseString(
+                "{\"replace\":false,\"values\":{\"a:b\":1},\"remove\":[\"a:c\"]}");
+        JsonElement topLevel = JsonParser.parseString(
+                "{\"neoforge:conditions\":[{\"type\":\"neoforge:mod_loaded\",\"modid\":\"foo\"}],\"values\":{}}");
+        JsonElement nestedValue = JsonParser.parseString(
+                "{\"values\":{\"a:b\":{\"neoforge:conditions\":[{\"type\":\"neoforge:false\"}],\"value\":1}}}");
+        JsonElement nestedRemove = JsonParser.parseString(
+                "{\"remove\":[{\"neoforge:conditions\":[{\"type\":\"neoforge:true\"}],\"value\":\"a:b\"}]}");
+
+        assertFalse(DataMapPreparseHelper.containsConditionsKey(null));
+        assertFalse(DataMapPreparseHelper.containsConditionsKey(plain));
+        assertTrue(DataMapPreparseHelper.containsConditionsKey(topLevel));
+        assertTrue(DataMapPreparseHelper.containsConditionsKey(nestedValue));
+        assertTrue(DataMapPreparseHelper.containsConditionsKey(nestedRemove));
+    }
+
+    @Test
+    void conditionBearingUnitFailsClosedWithoutCallingCodecAndIncrementsCounter() {
+        DataMapPreparseHelper.resetDiag();
+        AtomicInteger codecCallsOnWorker = new AtomicInteger();
+        String condJson = "{\"neoforge:conditions\":[{\"type\":\"neoforge:mod_loaded\",\"modid\":\"example\"}],\"values\":{}}";
+
+        List<DataMapPreparseHelper.Input<String>> inputs = List.of(
+                new DataMapPreparseHelper.Input<>("cond", () -> {
+                    JsonElement json = JsonParser.parseString(condJson);
+                    if (DataMapPreparseHelper.containsConditionsKey(json)) {
+                        throw DataMapPreparseHelper.ConditionFallbackException.INSTANCE;
+                    }
+                    codecCallsOnWorker.incrementAndGet();
+                    return "should-not-decode";
+                }));
+
+        DataMapPreparseHelper.Batch<String> batch = DataMapPreparseHelper.parseAll(inputs, true);
+        assertFalse(batch.interrupted);
+        assertEquals(1, batch.outcomes.size());
+        assertEquals(0, codecCallsOnWorker.get(),
+                "condition-bearing JSON must never invoke codec.decode on a worker");
+        assertSame(DataMapPreparseHelper.ConditionFallbackException.INSTANCE, batch.outcomes.get(0).error);
+
+        DataMapPreparseHelper.recordConditionFallback();
+        assertEquals(1L, DataMapPreparseHelper.getConditionFallbacks());
+    }
+
+    @Test
+    void emptyInputsProduceEmptyBatchWithoutSubmittingWorkers() {
+        DataMapPreparseHelper.resetDiag();
+        DataMapPreparseHelper.Batch<String> empty = DataMapPreparseHelper.parseAll(List.of(), true);
+        DataMapPreparseHelper.Batch<String> nullBatch = DataMapPreparseHelper.parseAll(null, true);
+
+        assertFalse(empty.interrupted);
+        assertTrue(empty.outcomes.isEmpty());
+        assertFalse(nullBatch.interrupted);
+        assertTrue(nullBatch.outcomes.isEmpty());
+        assertEquals(0L, DataMapPreparseHelper.getWorkerTasks(),
+                "empty inputs must not submit any worker task");
+    }
+
+    @Test
+    void workerExceptionAndErrorAreCapturedFailClosedWithoutPartialAdoption() {
+        DataMapPreparseHelper.resetDiag();
+        RuntimeException injected = new IllegalStateException("injected worker failure");
+        AssertionError injectedError = new AssertionError("injected worker error");
+
+        List<DataMapPreparseHelper.Input<String>> inputs = List.of(
+                new DataMapPreparseHelper.Input<>("ok", () -> "valid"),
+                new DataMapPreparseHelper.Input<>("null-value", () -> null),
+                new DataMapPreparseHelper.Input<>("runtime-ex", () -> {
+                    throw injected;
+                }),
+                new DataMapPreparseHelper.Input<>("jvm-error", () -> {
+                    throw injectedError;
+                }));
+
+        DataMapPreparseHelper.Batch<String> batch = DataMapPreparseHelper.parseAll(inputs, true);
+        assertFalse(batch.interrupted);
+        assertEquals(4, batch.outcomes.size());
+        assertEquals("valid", batch.outcomes.get(0).value);
+        assertNull(batch.outcomes.get(0).error);
+        assertNull(batch.outcomes.get(1).value);
+        assertNull(batch.outcomes.get(1).error);
+        assertSame(injected, batch.outcomes.get(2).error);
+        assertSame(injectedError, batch.outcomes.get(3).error);
+    }
 }

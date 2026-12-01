@@ -592,8 +592,8 @@ public final class AtmMemOptConfig {
                 .defineInRange("parallelJsonReloadMinFiles", 256, 16, 100000);
 
         ENABLE_DATA_MAP_PREPARSE = builder
-                .comment("Module 46 (World Load / Reload, default OFF): Pre-read and pre-decode DataMapLoader's data-map JSON on the bounded worker pool before the sequential vanilla load replays the parsed results in exact order. The vanilla load/apply path, error logging/skip semantics and iteration order are unchanged; any pre-parse failure or identity mismatch falls back to the exact sequential readData. Requires restart (mixin toggle read at startup). EXPERIMENTAL: keep OFF until an ON/OFF ATM10 parity run matches.")
-                .define("enableDataMapPreparse", false);
+                .comment("Module 46 (World Load / Reload, default ON): Pre-read and pre-decode condition-free DataMapLoader JSON on the bounded worker pool before the sequential vanilla load replays the parsed results in exact order. Condition-bearing files, malformed/error files, null outcomes, worker Errors, interruptions, and identity mismatches all fail closed to the exact sequential vanilla readData. Requires restart (mixin toggle read at startup).")
+                .define("enableDataMapPreparse", true);
 
         ENABLE_ADVANCEMENT_PREDECODE = builder
                 .comment("Module 47 (World Load / Reload, default OFF): Pre-decode condition-free advancement JSON on the bounded worker pool inside ServerAdvancementManager.apply, then serve those exact decoded values (or the exact cached exception) from the unchanged vanilla loop. Condition-bearing entries, duplicate JSON identities, inputs below the internal minimum, and any worker/interruption/Error doubt fall back to exact vanilla decoding. Requires restart (mixin toggle read at startup). EXPERIMENTAL: keep OFF until an ON/OFF ATM10 parity run matches.")

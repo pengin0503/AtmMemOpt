@@ -101,7 +101,7 @@ public final class DataMapPreparseSession {
                 return null;
             }
         }
-        return unit.parsed;
+        return new ArrayList<>(unit.parsed);
     }
 
     /** Diagnostic: stored identity-token count for a unit, or -1 when absent. */

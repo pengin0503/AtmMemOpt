@@ -2,6 +2,8 @@ package com.atmmemopt.opt.startup;
 
 import com.atmmemopt.config.AtmMemOptConfig;
 import com.atmmemopt.opt.concurrent.AtmMemOptWorkers;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -34,14 +36,30 @@ public final class DataMapPreparseHelper {
     /** Files per worker task, matching M37's chunking so the shared pool sees few tasks. */
     static final int CHUNK_SIZE = 256;
 
+    /** NeoForge's default conditions key; any file containing it fails closed to vanilla. */
+    public static final String CONDITIONS_KEY = "neoforge:conditions";
+
     private static final LongAdder WORKER_TASKS = new LongAdder();
     private static final LongAdder PREPARSED_FILES = new LongAdder();
     private static final LongAdder REPLAYED_FILES = new LongAdder();
     private static final LongAdder FALLBACK_FILES = new LongAdder();
+    private static final LongAdder CONDITION_FALLBACKS = new LongAdder();
     private static final LongAdder SESSIONS = new LongAdder();
     private static final LongAdder ABORTED_SESSIONS = new LongAdder();
 
     private static volatile boolean enabled;
+
+    /**
+     * Sentinel exception thrown on a worker when a data-map JSON contains conditions.
+     * The containing unit is discarded and re-run sequentially by vanilla {@code readData}.
+     */
+    public static final class ConditionFallbackException extends RuntimeException {
+        public static final ConditionFallbackException INSTANCE = new ConditionFallbackException();
+
+        private ConditionFallbackException() {
+            super("M46: condition-bearing data-map file falls back to vanilla", null, false, false);
+        }
+    }
 
     private DataMapPreparseHelper() {
     }
@@ -123,11 +141,42 @@ public final class DataMapPreparseHelper {
                 // fall through to the early file read
             }
         }
-        enabled = AtmMemOptConfig.getEarlyBoolean("enableDataMapPreparse", false);
+        enabled = AtmMemOptConfig.getEarlyBoolean("enableDataMapPreparse", true);
     }
 
     public static boolean isEnabled() {
         return enabled;
+    }
+
+    /**
+     * Returns true if {@code element} or any nested object/array contains the
+     * {@value #CONDITIONS_KEY} key. Condition-bearing files must never be decoded on
+     * pre-parse workers; they fail closed to vanilla {@code readData}.
+     */
+    public static boolean containsConditionsKey(JsonElement element) {
+        if (element == null || element.isJsonNull() || element.isJsonPrimitive()) {
+            return false;
+        }
+        if (element.isJsonObject()) {
+            JsonObject obj = element.getAsJsonObject();
+            if (obj.has(CONDITIONS_KEY)) {
+                return true;
+            }
+            for (var entry : obj.entrySet()) {
+                if (containsConditionsKey(entry.getValue())) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (element.isJsonArray()) {
+            for (JsonElement child : element.getAsJsonArray()) {
+                if (containsConditionsKey(child)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**
@@ -201,12 +250,20 @@ public final class DataMapPreparseHelper {
             }
             try {
                 Outcome<T>[] slots = future.get();
-                for (Outcome<T> slot : slots) {
-                    if (slot != null && slot.error == null && slot.parallelAttempted) {
-                        PREPARSED_FILES.increment();
+                if (slots == null || slots.length != (end - start)) {
+                    IllegalStateException malformed = new IllegalStateException(
+                            "Malformed DataMap preparse chunk outcome");
+                    for (int i = start; i < end; i++) {
+                        outcomes.add(Outcome.fail(malformed, true));
                     }
-                    outcomes.add(slot != null ? slot
-                            : Outcome.fail(new IllegalStateException("Null DataMap preparse outcome"), true));
+                } else {
+                    for (Outcome<T> slot : slots) {
+                        if (slot != null && slot.error == null && slot.parallelAttempted) {
+                            PREPARSED_FILES.increment();
+                        }
+                        outcomes.add(slot != null ? slot
+                                : Outcome.fail(new IllegalStateException("Null DataMap preparse outcome"), true));
+                    }
                 }
             } catch (InterruptedException ie) {
                 interrupted = true;
@@ -270,6 +327,10 @@ public final class DataMapPreparseHelper {
         }
     }
 
+    public static void recordConditionFallback() {
+        CONDITION_FALLBACKS.increment();
+    }
+
     /** TRACE-level helper; the mixin only needs it for rare warm-up failures. */
     public static void debug(String message, Throwable error) {
         LOGGER.debug(message, error);
@@ -291,6 +352,10 @@ public final class DataMapPreparseHelper {
         return FALLBACK_FILES.sum();
     }
 
+    public static long getConditionFallbacks() {
+        return CONDITION_FALLBACKS.sum();
+    }
+
     public static long getSessions() {
         return SESSIONS.sum();
     }
@@ -305,6 +370,7 @@ public final class DataMapPreparseHelper {
         PREPARSED_FILES.reset();
         REPLAYED_FILES.reset();
         FALLBACK_FILES.reset();
+        CONDITION_FALLBACKS.reset();
         SESSIONS.reset();
         ABORTED_SESSIONS.reset();
     }
