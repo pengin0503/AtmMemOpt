@@ -274,7 +274,7 @@ public final class AtmMemOptConfig {
                 .define("jeiSkipTooltipIndex", false);
 
         JEI_DEFERRED_SNAPSHOT_TTL_SECONDS = builder
-                .comment("Module 8a: If a deferred TOOLTIPS element snapshot has not been consumed by a '$' search within this many seconds, discard it lazily on the next JEI search/add call (0 disables the TTL). A later '$' search rebuilds the index from JEI's live element view. Requires enableJeiParallelFilter=true and enableJeiLazyTooltipIndex=true to have an effect.")
+                .comment("Module 8a: If a deferred TOOLTIPS element snapshot has not been consumed by a '$' search within this many seconds, discard it lazily on the next JEI search/add call (0 disables the TTL). A later '$' search rebuilds the index from JEI's live element view. Requires enableJeiParallelFilter=true and jeiLazyTooltipIndex=true to have an effect.")
                 .defineInRange("jeiDeferredSnapshotTtlSeconds", 0, 0, 3600);
 
         ENABLE_JEISTUFF_SKIP_LOOT_SCAN = builder
@@ -672,7 +672,7 @@ public final class AtmMemOptConfig {
                 .define("enableOracleIndexLazyEmbeddings", true);
 
         ENABLE_BIOME_LOOKUP_CACHE = builder
-                .comment("Module 45 ([CPU]): Exact 16-entry direct-mapped ThreadLocal cache on BiomeManager#getBiome(BlockPos) to avoid repeated 8-corner 3D Voronoi calculations for identical coordinates. EARLY-READ FLAG: the mixin plugin reads this value directly from atmmemopt-common.toml before the ModConfigSpec is loaded; changing it in-game/GUI has no effect until restart.")
+                .comment("Module 45 ([CPU]): Exact 64-entry direct-mapped ThreadLocal cache on BiomeManager#getBiome(BlockPos) to avoid repeated 8-corner 3D Voronoi calculations for identical coordinates. EARLY-READ FLAG: the mixin plugin reads this value directly from atmmemopt-common.toml before the ModConfigSpec is loaded; changing it in-game/GUI has no effect until restart.")
                 .define("enableBiomeLookupCache", true);
 
         ENABLE_POST_LOAD_CACHE_TRIM = builder
