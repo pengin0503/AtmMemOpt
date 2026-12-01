@@ -78,16 +78,22 @@ public abstract class DataMapLoaderMixin {
     private static final ThreadLocal<DataMapPreparseSession> ATMMEMOPT$ACTIVE_PREPARSE =
             new ThreadLocal<>();
 
-    /** True when a worker wait was interrupted; restored after vanilla load finishes. */
+    /**
+     * Per-thread "a caller interrupt was cleared and must be restored" flag. Kept in a
+     * {@link ThreadLocal} like {@link #ATMMEMOPT$ACTIVE_PREPARSE}: the same loader's {@code load}
+     * may be entered from more than one thread, so an instance field could be clobbered by another
+     * thread or restored on the wrong thread.
+     */
     @Unique
-    private boolean atmmemopt$restoreInterrupt;
+    private static final ThreadLocal<Boolean> ATMMEMOPT$RESTORE_INTERRUPT =
+            ThreadLocal.withInitial(() -> false);
 
     @Inject(method = LOAD_METHOD, at = @At("HEAD"), require = 0, remap = false)
     private void atmmemopt$preparseBeforeLoad(
             ResourceManager manager, ProfilerFiller profiler,
             CallbackInfoReturnable<Map> ci) {
         ATMMEMOPT$ACTIVE_PREPARSE.remove();
-        this.atmmemopt$restoreInterrupt = false;
+        ATMMEMOPT$RESTORE_INTERRUPT.remove();
         if (!DataMapPreparseHelper.isEnabled()) {
             return;
         }
@@ -115,8 +121,9 @@ public abstract class DataMapLoaderMixin {
                     session.unitCount(), session.hookCalls(), session.replayedFiles(), session.misses());
         }
         ATMMEMOPT$ACTIVE_PREPARSE.remove();
-        if (this.atmmemopt$restoreInterrupt) {
-            this.atmmemopt$restoreInterrupt = false;
+        boolean restoreInterrupt = ATMMEMOPT$RESTORE_INTERRUPT.get();
+        ATMMEMOPT$RESTORE_INTERRUPT.remove();
+        if (restoreInterrupt) {
             Thread.currentThread().interrupt();
         }
     }
@@ -242,7 +249,7 @@ public abstract class DataMapLoaderMixin {
         if (batch.interrupted) {
             // Workers were cancelled; let the original sequential load run. Restore the
             // interrupt flag only after that load has completed.
-            this.atmmemopt$restoreInterrupt = true;
+            ATMMEMOPT$RESTORE_INTERRUPT.set(true);
             DataMapPreparseHelper.recordSessionAborted();
             return null;
         }
