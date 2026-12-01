@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -69,8 +70,9 @@ class M34Wave27AllowlistExpansionTest {
     }
 
     private static ExecutorService daemonPool(int threads) {
+        AtomicInteger threadSeq = new AtomicInteger();
         return Executors.newFixedThreadPool(threads, task -> {
-            Thread worker = new Thread(task, "M34-wave27-test-worker");
+            Thread worker = new Thread(task, "M34-wave27-test-worker-" + threadSeq.incrementAndGet());
             worker.setDaemon(true);
             return worker;
         });
