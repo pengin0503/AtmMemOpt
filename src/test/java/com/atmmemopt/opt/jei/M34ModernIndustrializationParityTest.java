@@ -83,6 +83,15 @@ class M34ModernIndustrializationParityTest {
         return recipes;
     }
 
+    /** Daemon threads, so a hung test cannot keep the JVM alive (Gemini review on PR #45). */
+    private static ExecutorService daemonPool(int threads) {
+        return Executors.newFixedThreadPool(threads, task -> {
+            Thread worker = new Thread(task, "M34-MI-test-worker");
+            worker.setDaemon(true);
+            return worker;
+        });
+    }
+
     @Test
     void modernIndustrializationIsOnTheDefaultAllowlistAndIsNotBuiltinBlocked() {
         Set<String> defaults = JeiParallelCategoryPolicy.parseNamespaces(
@@ -101,7 +110,7 @@ class M34ModernIndustrializationParityTest {
     @Test
     void modernIndustrializationParallelPrecomputeProducesIdenticalStateToSequential() {
         List<TestRecipe> recipes = recipes();
-        ExecutorService pool = Executors.newFixedThreadPool(4);
+        ExecutorService pool = daemonPool(4);
         try {
             JeiParallelAddRecipesHelper.Batch batch = JeiParallelAddRecipesHelper.precomputeChunks(
                     recipes, JeiParallelAddRecipesHelper.CHUNK_SIZE,
@@ -121,7 +130,7 @@ class M34ModernIndustrializationParityTest {
     @Test
     void modernIndustrializationWorkerFailureFallsBackToExactSequentialState() {
         List<TestRecipe> recipes = recipes();
-        ExecutorService pool = Executors.newFixedThreadPool(3);
+        ExecutorService pool = daemonPool(3);
         try {
             JeiParallelAddRecipesHelper.Batch batch = JeiParallelAddRecipesHelper.precomputeChunks(
                     recipes, JeiParallelAddRecipesHelper.CHUNK_SIZE,
