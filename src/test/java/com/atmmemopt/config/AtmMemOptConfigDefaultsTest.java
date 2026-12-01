@@ -81,6 +81,15 @@ class AtmMemOptConfigDefaultsTest {
         AUDITED_M34_NAMESPACES.put("immersiveengineering",
                 "PR #32 audited member of the 13-namespace set; deterministic UID from recipe "
                         + "content, no category-shared mutable state, no registry-order dependence.");
+        AUDITED_M34_NAMESPACES.put("modern_industrialization",
+                "Wave 20 bytecode audit of Modern-Industrialization-2.5.12 (ATM10 exact JAR): the "
+                        + "JEI plugin adds one full recipe list per machine category, and every "
+                        + "setRecipe path is ViewerCategory.buildLayout, which only reads final "
+                        + "category params and immutable MachineRecipe/NuclearComponent records "
+                        + "(no field writes in any buildLayout; ingredient UIDs are standard "
+                        + "ItemStack/FluidStack content UIDs); static MI maps are touched only by "
+                        + "plugin-side registration before addRecipes, so no registry-order or "
+                        + "shared-mutable-state dependence applies to the worker path.");
     }
 
     @Test
@@ -115,17 +124,17 @@ class AtmMemOptConfigDefaultsTest {
         assertEquals(
                 "minecraft,farmersdelight,create,botanypots,xycraft_machines,irons_spellbooks,"
                         + "silentgear,generatorgalore,industrialforegoing,mekanism,ae2,enderio,"
-                        + "immersiveengineering",
+                        + "immersiveengineering,modern_industrialization",
                 AtmMemOptConfig.JEI_PARALLEL_CATEGORY_ALLOWLIST.getDefault());
     }
 
     @Test
-    void jeiParallelAllowlistDefaultHasThirteenJustifiedNamespaces() {
+    void jeiParallelAllowlistDefaultHasFourteenJustifiedNamespaces() {
         Set<String> defaults =
                 JeiParallelCategoryPolicy.parseNamespaces(AtmMemOptConfig.JEI_PARALLEL_CATEGORY_ALLOWLIST.getDefault());
-        assertEquals(13, defaults.size(),
-                "The audited M34 allowlist must stay at exactly 13 namespaces until a new "
-                        + "namespace passes the full static audit criteria.");
+        assertEquals(14, defaults.size(),
+                "The audited M34 allowlist must stay at exactly 14 namespaces: the original 13 "
+                        + "plus modern_industrialization, which passed the full static audit criteria.");
         assertEquals(AUDITED_M34_NAMESPACES.keySet(), defaults);
         for (Map.Entry<String, String> entry : AUDITED_M34_NAMESPACES.entrySet()) {
             assertTrue(defaults.contains(entry.getKey()), "allowlist lost audited namespace " + entry.getKey());

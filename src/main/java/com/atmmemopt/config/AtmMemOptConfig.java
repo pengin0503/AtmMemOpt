@@ -564,9 +564,9 @@ public final class AtmMemOptConfig {
                 .define("enableJeiParallelAddRecipes", true);
 
         JEI_PARALLEL_CATEGORY_ALLOWLIST = builder
-                .comment("Module 34: Comma-separated recipe-type namespaces eligible for parallel pre-computation; default is the 13-namespace ATM10 set below. This exact set was audited category-by-category (137 categories) for PR #32; the 25 unsafe categories found are builtin-blocked in code. Categories outside the list stay on the exact JEI sequential path, and any category that fails in a worker also falls back sequentially and is blocked for the rest of the JVM run. Applied on config reload.")
+                .comment("Module 34: Comma-separated recipe-type namespaces eligible for parallel pre-computation; default is the 14-namespace ATM10 set below (the original 13-namespace PR #32 set, 137 categories, plus modern_industrialization audited in Wave 20); the 25 unsafe categories found are builtin-blocked in code. Categories outside the list stay on the exact JEI sequential path, and any category that fails in a worker also falls back sequentially and is blocked for the rest of the JVM run. Applied on config reload.")
                 .define("jeiParallelCategoryAllowlist",
-                        "minecraft,farmersdelight,create,botanypots,xycraft_machines,irons_spellbooks,silentgear,generatorgalore,industrialforegoing,mekanism,ae2,enderio,immersiveengineering");
+                        "minecraft,farmersdelight,create,botanypots,xycraft_machines,irons_spellbooks,silentgear,generatorgalore,industrialforegoing,mekanism,ae2,enderio,immersiveengineering,modern_industrialization");
 
         ENABLE_RECIPE_MEMOIZATION = builder
                 .comment("Module 35 (World Load): Memoize decoded vanilla recipes in-JVM across reloads/world re-entry in RecipeManager.apply(). The whole cache is dropped when tags, packs, KubeJS scripts, mod versions or the MC version change; when any key input is unavailable everything is decoded fresh. Requires restart (mixin toggle read at startup).")
