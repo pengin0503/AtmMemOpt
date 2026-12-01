@@ -346,6 +346,15 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
                     AtmMemOptConfig.getEarlyBoolean("enableDataMapPreparse", false));
         }
 
+        // Module 47 (World Load / Reload, default OFF): ServerAdvancementManager.apply
+        // condition-free pre-decode. Gating here means the flag-off path has no injected
+        // advancement code at all and starts no worker threads. ServerAdvancementManager is a
+        // vanilla class present on both physical sides; no mod gate.
+        if (relative.equals("startup.AdvancementPredecodeMixin")) {
+            return recordAndReturn("M47",
+                    AtmMemOptConfig.getEarlyBoolean("enableAdvancementPredecode", false));
+        }
+
         // Modules 28/33/34 (Client, JEI): shared registration-window lifecycle mixins.
         // Both JeiRegistrationWindowMixin and JeiStartObserverWindowMixin close M33's UID
         // cache, M34's shared thread pool and run M28's dead-reference trim, so they must
@@ -471,6 +480,18 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
             if (!loadResolved || !readDataResolved) {
                 markDegraded("M46", "DataMapLoader targets missing (load=" + loadResolved
                         + ", readData=" + readDataResolved + ")");
+            }
+        } else if ("com.atmmemopt.mixin.startup.AdvancementPredecodeMixin".equals(mixinClassName)) {
+            // The HEAD/RETURN hooks target apply, and the replay hook targets the
+            // version-pinned synthetic lambda. If either disappears on a Minecraft/NeoForge
+            // update, report DEGRADED instead of claiming the module is active.
+            boolean applyResolved = hasMethod(targetClass, "apply",
+                    "(Ljava/util/Map;Lnet/minecraft/server/packs/resources/ResourceManager;"
+                            + "Lnet/minecraft/util/profiling/ProfilerFiller;)V");
+            boolean lambdaResolved = hasMethod(targetClass, "lambda$apply$0", null);
+            if (!applyResolved || !lambdaResolved) {
+                markDegraded("M47", "ServerAdvancementManager targets missing (apply="
+                        + applyResolved + ", lambda$apply$0=" + lambdaResolved + ")");
             }
         }
     }

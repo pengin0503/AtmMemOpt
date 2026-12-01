@@ -44,7 +44,8 @@ public enum OptCategory {
                  "M14", "M15", "M16", "M22", "M27", "M28", "M40", "M40c" -> RAM;
             case "M9a", "M9b", "M9c", "M9d", "M39a", "M42" -> GPU;
             case "M20", "M21", "M30", "M41", "M45" -> CPU;
-            case "M8a", "M8b", "M32", "M33", "M34", "M35", "M36", "M37", "M43", "M44", "M46" -> LOAD;
+            case "M8a", "M8b", "M32", "M33", "M34", "M35", "M36", "M37", "M43", "M44", "M46",
+                 "M47" -> LOAD;
             case "M29", "M38", "M38a", "M38b" -> IO;
             default -> DIAG; // M5, M8c, M24, M25, M26, M31
         };

@@ -95,6 +95,12 @@ class AtmMemOptConfigDefaultsTest {
     }
 
     @Test
+    void advancementPredecodeDefaultOff() {
+        assertFalse(AtmMemOptConfig.ENABLE_ADVANCEMENT_PREDECODE.getDefault(),
+                "M47 is experimental and must stay default-OFF until an ON/OFF parity run passes");
+    }
+
+    @Test
     void palettedContainerOptDefaultOff() {
         assertFalse(AtmMemOptConfig.ENABLE_PALETTED_CONTAINER_OPT.getDefault());
     }

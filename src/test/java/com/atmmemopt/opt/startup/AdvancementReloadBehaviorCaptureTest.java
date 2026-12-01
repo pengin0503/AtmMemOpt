@@ -252,6 +252,45 @@ class AdvancementReloadBehaviorCaptureTest {
     }
 
     @Test
+    void largeBatchVanillaApplyPreservesOrderAndSkipsMalformedAndConditionEntries() throws Exception {
+        // Wave 19 extension: M47's MIN_ENTRIES is 64, so capture the exact vanilla loop's
+        // order/skip behavior for a batch at that scale. This is still the real unmodified
+        // apply body; it is the OFF-path baseline the M47 session/replay tests compare with.
+        Map<ResourceLocation, JsonElement> input = new LinkedHashMap<>();
+        List<ResourceLocation> expected = new ArrayList<>();
+        for (int i = 0; i < 70; i++) {
+            ResourceLocation id = ResourceLocation.parse(String.format("test:batch_%02d", i));
+            if (i == 17) {
+                input.put(id, JsonParser.parseString("{}")); // missing criteria -> decode skip
+            } else if (i == 41) {
+                input.put(id, JsonParser.parseString("{\"neoforge:conditions\":["
+                        + "{\"type\":\"neoforge:false\"}],\"criteria\":{\"done\":"
+                        + "{\"trigger\":\"minecraft:impossible\"}}}")); // condition skip
+            } else {
+                input.put(id, JsonParser.parseString(flat("c" + i)));
+                expected.add(id);
+            }
+        }
+
+        ServerAdvancementManager manager = apply(input);
+
+        assertEquals(expected, loadedIds(manager),
+                "a >=64-entry vanilla apply must keep input order and skip only the bad entries");
+        assertEquals(68, manager.getAllAdvancements().size());
+        assertEquals(expected, rootsOf(manager), "root order follows the same loaded-holder order");
+        assertNull(manager.get(ResourceLocation.parse("test:batch_17")));
+        assertNull(manager.get(ResourceLocation.parse("test:batch_41")));
+    }
+
+    private static List<ResourceLocation> rootsOf(ServerAdvancementManager manager) {
+        List<ResourceLocation> roots = new ArrayList<>();
+        for (AdvancementNode node : manager.tree().roots()) {
+            roots.add(node.holder().id());
+        }
+        return roots;
+    }
+
+    @Test
     void advancementWithMissingParentStaysInMapButIsAbsentFromTree() throws Exception {
         // Vanilla decodes the holder first, then AdvancementTree.addAll drops nodes whose
         // parent id never resolves. This is a tree-only skip, not a decode error.

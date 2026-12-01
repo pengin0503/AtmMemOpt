@@ -122,6 +122,7 @@ public final class AtmMemOptConfig {
     public static final ModConfigSpec.BooleanValue ENABLE_PARALLEL_JSON_RELOAD;
     public static final ModConfigSpec.IntValue PARALLEL_JSON_RELOAD_MIN_FILES;
     public static final ModConfigSpec.BooleanValue ENABLE_DATA_MAP_PREPARSE;
+    public static final ModConfigSpec.BooleanValue ENABLE_ADVANCEMENT_PREDECODE;
     public static final ModConfigSpec.BooleanValue ENABLE_REGION_COMPRESSION_OPT;
     public static final ModConfigSpec.ConfigValue<String> REGION_COMPRESSION_MODE;
     public static final ModConfigSpec.BooleanValue ENABLE_STARTUP_LOG_SPAM_FILTER;
@@ -590,6 +591,10 @@ public final class AtmMemOptConfig {
         ENABLE_DATA_MAP_PREPARSE = builder
                 .comment("Module 46 (World Load / Reload, default OFF): Pre-read and pre-decode DataMapLoader's data-map JSON on the bounded worker pool before the sequential vanilla load replays the parsed results in exact order. The vanilla load/apply path, error logging/skip semantics and iteration order are unchanged; any pre-parse failure or identity mismatch falls back to the exact sequential readData. Requires restart (mixin toggle read at startup). EXPERIMENTAL: keep OFF until an ON/OFF ATM10 parity run matches.")
                 .define("enableDataMapPreparse", false);
+
+        ENABLE_ADVANCEMENT_PREDECODE = builder
+                .comment("Module 47 (World Load / Reload, default OFF): Pre-decode condition-free advancement JSON on the bounded worker pool inside ServerAdvancementManager.apply, then serve those exact decoded values (or the exact cached exception) from the unchanged vanilla loop. Condition-bearing entries, duplicate JSON identities, inputs below the internal minimum, and any worker/interruption/Error doubt fall back to exact vanilla decoding. Requires restart (mixin toggle read at startup). EXPERIMENTAL: keep OFF until an ON/OFF ATM10 parity run matches.")
+                .define("enableAdvancementPredecode", false);
 
         ENABLE_REGION_COMPRESSION_OPT = builder
                 .comment("Module 38a (Storage / Chunk I/O): Configure MC 1.21.1's native RegionFileVersion for chunk saves (default 'lz4': 5-10x faster chunk save/load CPU & I/O, 100% vanilla-readable).")

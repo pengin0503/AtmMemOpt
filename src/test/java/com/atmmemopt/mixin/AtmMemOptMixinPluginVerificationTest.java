@@ -39,7 +39,7 @@ class AtmMemOptMixinPluginVerificationTest {
     void missingTargetMethodsDegradeOnlyEnabledModules() throws Exception {
         Set<String> applied = moduleSet("APPLIED_MODULES");
         Set<String> degraded = moduleSet("DEGRADED_MODULES");
-        List<String> modules = List.of("M32", "M35", "M33", "M34", "M45", "M8a");
+        List<String> modules = List.of("M32", "M35", "M33", "M34", "M45", "M47", "M8a");
         try {
             applied.addAll(modules);
             degraded.clear();
@@ -51,12 +51,15 @@ class AtmMemOptMixinPluginVerificationTest {
                     "com.atmmemopt.mixin.jei.JeiRegistrationWindowMixin", null);
             plugin.postApply("net/minecraft/world/level/biome/BiomeManager", new ClassNode(),
                     "com.atmmemopt.mixin.tick.BiomeManagerCacheMixin", null);
+            plugin.postApply("net/minecraft/server/ServerAdvancementManager", new ClassNode(),
+                    "com.atmmemopt.mixin.startup.AdvancementPredecodeMixin", null);
 
             assertTrue(AtmMemOptMixinPlugin.isModuleDegraded("M32"));
             assertTrue(AtmMemOptMixinPlugin.isModuleDegraded("M35"));
             assertTrue(AtmMemOptMixinPlugin.isModuleDegraded("M33"));
             assertTrue(AtmMemOptMixinPlugin.isModuleDegraded("M34"));
             assertTrue(AtmMemOptMixinPlugin.isModuleDegraded("M45"));
+            assertTrue(AtmMemOptMixinPlugin.isModuleDegraded("M47"));
             assertFalse(AtmMemOptMixinPlugin.isModuleDegraded("M8a"), "unrelated module must stay unchanged");
             assertEquals("ON (DEGRADED)", AtmMemOptServerCommands.formatModuleState("M45", true));
         } finally {
@@ -69,7 +72,7 @@ class AtmMemOptMixinPluginVerificationTest {
     void resolvedTargetMethodsDoNotDegrade() throws Exception {
         Set<String> applied = moduleSet("APPLIED_MODULES");
         Set<String> degraded = moduleSet("DEGRADED_MODULES");
-        List<String> modules = List.of("M32", "M35", "M33", "M34", "M45");
+        List<String> modules = List.of("M32", "M35", "M33", "M34", "M45", "M47");
         try {
             applied.addAll(modules);
             degraded.clear();
@@ -84,6 +87,9 @@ class AtmMemOptMixinPluginVerificationTest {
             plugin.postApply("net/minecraft/world/level/biome/BiomeManager",
                     classWith("getBiome", GET_BIOME_DESC),
                     "com.atmmemopt.mixin.tick.BiomeManagerCacheMixin", null);
+            plugin.postApply("net/minecraft/server/ServerAdvancementManager",
+                    classWith("apply", APPLY_DESC, "lambda$apply$0", "()V"),
+                    "com.atmmemopt.mixin.startup.AdvancementPredecodeMixin", null);
 
             for (String module : modules) {
                 assertFalse(AtmMemOptMixinPlugin.isModuleDegraded(module), module + " should not degrade");

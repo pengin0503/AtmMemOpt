@@ -60,6 +60,7 @@
     "startup.KubeJsRecipeLogMixin",
     "startup.KubeJsAssetValidationMixin",
     "startup.SimpleJsonReloadMixin",
+    "startup.AdvancementPredecodeMixin",
     "patch.DataComponentPatchAccessor",
     "patch.DataComponentPatchMixin",
     "patch.DataComponentPatchBuilderMixin",
