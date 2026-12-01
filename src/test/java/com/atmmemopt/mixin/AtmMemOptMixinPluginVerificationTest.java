@@ -265,4 +265,67 @@ class AtmMemOptMixinPluginVerificationTest {
             early.set(null, previous);
         }
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void m5NativeImageDiagnosticsOffDoesNotMarkTrackerApplied() throws Exception {
+        Field early = com.atmmemopt.config.AtmMemOptConfig.class.getDeclaredField("earlyValues");
+        early.setAccessible(true);
+        Object previousEarly = early.get(null);
+
+        Field mixinAppliedField = com.atmmemopt.diag.NativeImageTracker.class.getDeclaredField("mixinApplied");
+        mixinAppliedField.setAccessible(true);
+        boolean previousMixinApplied = mixinAppliedField.getBoolean(null);
+
+        Field runtimeEnabledField = com.atmmemopt.diag.NativeImageTracker.class.getDeclaredField("runtimeEnabled");
+        runtimeEnabledField.setAccessible(true);
+        boolean previousRuntimeEnabled = runtimeEnabledField.getBoolean(null);
+
+        Set<String> applied = moduleSet("APPLIED_MODULES");
+        Field byCategoryField = AtmMemOptMixinPlugin.class.getDeclaredField("APPLIED_BY_CATEGORY");
+        byCategoryField.setAccessible(true);
+        java.util.Map<com.atmmemopt.OptCategory, Set<String>> byCategory =
+                (java.util.Map<com.atmmemopt.OptCategory, Set<String>>) byCategoryField.get(null);
+
+        String target = "com/mojang/blaze3d/platform/NativeImage";
+        String mixin = "com.atmmemopt.mixin.diag.NativeImageDiagMixin";
+        try {
+            mixinAppliedField.setBoolean(null, false);
+            runtimeEnabledField.setBoolean(null, false);
+            applied.remove("M5");
+
+            // Diagnostics category OFF + M5 flag ON -> must NOT apply and must NOT mark tracker applied.
+            early.set(null, java.util.Map.of(
+                    "enableDiagnostics", "false",
+                    "enableNativeImageDiagnostics", "true"));
+            AtmMemOptMixinPlugin plugin = new AtmMemOptMixinPlugin();
+            assertFalse(plugin.shouldApplyMixin(target, mixin),
+                    "M5 must not apply when enableDiagnostics is false");
+            assertFalse(AtmMemOptMixinPlugin.isModuleApplied("M5"),
+                    "M5 must not be recorded as applied when enableDiagnostics is false");
+            assertFalse(com.atmmemopt.diag.NativeImageTracker.isMixinApplied(),
+                    "NativeImageTracker.isMixinApplied() must remain false when diagnostics category is OFF");
+            assertFalse(com.atmmemopt.diag.NativeImageTracker.isRuntimeEnabled(),
+                    "NativeImageTracker.isRuntimeEnabled() must remain false when diagnostics category is OFF");
+
+            // Diagnostics category ON + M5 flag ON -> applies and marks tracker applied.
+            early.set(null, java.util.Map.of(
+                    "enableDiagnostics", "true",
+                    "enableNativeImageDiagnostics", "true"));
+            assertTrue(plugin.shouldApplyMixin(target, mixin),
+                    "M5 must apply when both enableDiagnostics and enableNativeImageDiagnostics are true");
+            assertTrue(AtmMemOptMixinPlugin.isModuleApplied("M5"));
+            assertTrue(com.atmmemopt.diag.NativeImageTracker.isMixinApplied());
+            assertTrue(com.atmmemopt.diag.NativeImageTracker.isRuntimeEnabled());
+        } finally {
+            mixinAppliedField.setBoolean(null, previousMixinApplied);
+            runtimeEnabledField.setBoolean(null, previousRuntimeEnabled);
+            applied.remove("M5");
+            Set<String> diag = byCategory.get(com.atmmemopt.OptCategory.DIAG);
+            if (diag != null) {
+                diag.remove("M5");
+            }
+            early.set(null, previousEarly);
+        }
+    }
 }

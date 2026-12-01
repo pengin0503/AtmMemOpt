@@ -174,10 +174,10 @@ class DataMapPartialReplayParityTest {
             DataMapPreparseSession built = new DataMapPreparseSession();
             boolean aborted = false;
             for (DataMapPreparseHelper.UnitSpec spec : specs) {
-                List<Object> parsed = new ArrayList<>(spec.count);
+                List<Object> parsed = new ArrayList<>(spec.count());
                 int cleanCount = 0;
-                for (int i = 0; i < spec.count; i++) {
-                    DataMapPreparseHelper.Outcome<Object> outcome = batch.outcomes.get(spec.start + i);
+                for (int i = 0; i < spec.count(); i++) {
+                    DataMapPreparseHelper.Outcome<Object> outcome = batch.outcomes.get(spec.start() + i);
                     if (outcome == null || outcome.error != null || outcome.value == null) {
                         if (outcome != null && outcome.error instanceof Error) {
                             DataMapPreparseHelper.recordSessionAborted();
@@ -198,7 +198,7 @@ class DataMapPartialReplayParityTest {
                     break;
                 }
                 if (cleanCount > 0) {
-                    built.register(spec.registryKey, spec.attachmentType, spec.identityKeys, parsed);
+                    built.register(spec.registryKey(), spec.attachmentType(), spec.identityKeys(), parsed);
                 }
             }
             if (!aborted) {

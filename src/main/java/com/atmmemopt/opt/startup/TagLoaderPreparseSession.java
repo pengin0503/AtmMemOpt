@@ -1,8 +1,6 @@
 package com.atmmemopt.opt.startup;
 
-import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.mojang.serialization.Dynamic;
 import com.mojang.serialization.JsonOps;
@@ -11,7 +9,6 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.tags.TagFile;
-import net.neoforged.neoforge.common.conditions.ConditionalOps;
 
 import java.io.BufferedReader;
 import java.io.Reader;
@@ -47,27 +44,8 @@ import java.util.function.Supplier;
  * entries, source-pack ids and map insertion order. Nothing here mutates any Minecraft state.
  */
 public final class TagLoaderPreparseSession {
-    /**
-     * Recursion depth cap for {@link #containsConditionsKey(JsonElement)}. Deeper JSON structures
-     * fail closed to {@code true} (routed to sequential vanilla decode) rather than risking
-     * stack overflow or missing a nested condition.
-     */
-    static final int MAX_CONDITION_SCAN_DEPTH = 64;
-
     /** One resource's immutable parse outcome. Exactly one of value/error/conditionBearing is meaningful. */
-    public static final class Outcome {
-        public final JsonElement json;
-        public final TagFile tagFile;
-        public final Throwable error;
-        public final boolean conditionBearing;
-
-        private Outcome(JsonElement json, TagFile tagFile, Throwable error, boolean conditionBearing) {
-            this.json = json;
-            this.tagFile = tagFile;
-            this.error = error;
-            this.conditionBearing = conditionBearing;
-        }
-
+    public record Outcome(JsonElement json, TagFile tagFile, Throwable error, boolean conditionBearing) {
         static Outcome ok(JsonElement json, TagFile tagFile) {
             return new Outcome(json, tagFile, null, false);
         }
@@ -100,21 +78,11 @@ public final class TagLoaderPreparseSession {
     }
 
     /** A successfully parsed pair (or condition-bearing sentinel); package-visible for test seams. */
-    public static final class Parsed {
+    public record Parsed(JsonElement json, TagFile tagFile, boolean conditionBearing) {
         static final Parsed CONDITION_BEARING = new Parsed(null, null, true);
-
-        public final JsonElement json;
-        public final TagFile tagFile;
-        public final boolean conditionBearing;
 
         Parsed(JsonElement json, TagFile tagFile) {
             this(json, tagFile, false);
-        }
-
-        private Parsed(JsonElement json, TagFile tagFile, boolean conditionBearing) {
-            this.json = json;
-            this.tagFile = tagFile;
-            this.conditionBearing = conditionBearing;
         }
     }
 
@@ -295,23 +263,23 @@ public final class TagLoaderPreparseSession {
             Resource resource = submittedResources.get(i);
             TagLoaderPreparseHelper.Outcome<Parsed> outcome = batch.outcomes.get(i);
             Parsed parsed = outcome == null ? null : outcome.value;
-            if (outcome != null && outcome.error == null && parsed != null && parsed.conditionBearing) {
+            if (outcome != null && outcome.error == null && parsed != null && parsed.conditionBearing()) {
                 conditionFallbacks++;
                 byResource.put(resource, Outcome.conditionBearing());
                 continue;
             }
             if (outcome != null && outcome.error == null && parsed != null
-                    && parsed.json != null && parsed.tagFile != null) {
-                if (collidingJson.containsKey(parsed.json)) {
+                    && parsed.json() != null && parsed.tagFile() != null) {
+                if (collidingJson.containsKey(parsed.json())) {
                     failed++;
                     byResource.put(resource, Outcome.fail(
                             new IllegalStateException("Ambiguous JsonElement identity")));
                     continue;
                 }
-                Resource previousOwner = jsonOwner.putIfAbsent(parsed.json, resource);
+                Resource previousOwner = jsonOwner.putIfAbsent(parsed.json(), resource);
                 if (previousOwner != null) {
-                    collidingJson.put(parsed.json, Boolean.TRUE);
-                    byJson.remove(parsed.json);
+                    collidingJson.put(parsed.json(), Boolean.TRUE);
+                    byJson.remove(parsed.json());
                     Outcome previousOutcome = byResource.put(previousOwner, Outcome.fail(
                             new IllegalStateException("Ambiguous JsonElement identity")));
                     if (previousOutcome != null && previousOutcome.replayable()) {
@@ -323,9 +291,9 @@ public final class TagLoaderPreparseSession {
                             new IllegalStateException("Ambiguous JsonElement identity")));
                     continue;
                 }
-                Outcome sessionOutcome = Outcome.ok(parsed.json, parsed.tagFile);
+                Outcome sessionOutcome = Outcome.ok(parsed.json(), parsed.tagFile());
                 byResource.put(resource, sessionOutcome);
-                byJson.put(parsed.json, sessionOutcome);
+                byJson.put(parsed.json(), sessionOutcome);
                 preParsed++;
             } else {
                 failed++;
@@ -360,7 +328,7 @@ public final class TagLoaderPreparseSession {
     static Parsed parseTagFile(Resource resource, TagFileDecoder decoder) throws Exception {
         try (Reader reader = resource.openAsReader()) {
             JsonElement json = JsonParser.parseReader(reader);
-            if (containsConditionsKey(json)) {
+            if (AdvancementPredecodeSession.containsConditionsKey(json)) {
                 return Parsed.CONDITION_BEARING;
             }
             TagFile tagFile = decoder.decode(json);
@@ -370,44 +338,6 @@ public final class TagLoaderPreparseSession {
 
     private static TagFile decodeTagFile(JsonElement json) {
         return TagFile.CODEC.parse(new Dynamic<>(JsonOps.INSTANCE, json)).getOrThrow();
-    }
-
-    /**
-     * Returns {@code true} if {@code json} contains NeoForge's {@code neoforge:conditions} key at
-     * any depth (top-level or nested inside objects/arrays). Fails closed to {@code true} if the
-     * recursion depth exceeds {@link #MAX_CONDITION_SCAN_DEPTH}.
-     */
-    static boolean containsConditionsKey(JsonElement json) {
-        return containsConditionsKey(json, 0);
-    }
-
-    private static boolean containsConditionsKey(JsonElement json, int depth) {
-        if (json == null) {
-            return false;
-        }
-        if (depth >= MAX_CONDITION_SCAN_DEPTH) {
-            return true;
-        }
-        if (json instanceof JsonObject obj) {
-            if (obj.has(ConditionalOps.DEFAULT_CONDITIONS_KEY)) {
-                return true;
-            }
-            for (Map.Entry<String, JsonElement> entry : obj.entrySet()) {
-                if (containsConditionsKey(entry.getValue(), depth + 1)) {
-                    return true;
-                }
-            }
-            return false;
-        }
-        if (json instanceof JsonArray arr) {
-            for (JsonElement element : arr) {
-                if (containsConditionsKey(element, depth + 1)) {
-                    return true;
-                }
-            }
-            return false;
-        }
-        return false;
     }
 
     /**
@@ -499,7 +429,7 @@ public final class TagLoaderPreparseSession {
             session.jsonHookCalls++;
             Outcome outcome = marked.outcome();
             if (outcome != null && outcome.replayable()) {
-                return outcome.json;
+                return outcome.json();
             }
         }
         return stockParse.get();
@@ -526,7 +456,7 @@ public final class TagLoaderPreparseSession {
         }
         session.replayed++;
         TagLoaderPreparseHelper.recordReplayedFiles(1);
-        return outcome.tagFile;
+        return outcome.tagFile();
     }
 
     public int totalResources() {

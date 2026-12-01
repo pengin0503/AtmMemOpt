@@ -191,10 +191,6 @@ public final class EntityMergeOptHelper {
         return false;
     }
 
-    public static long getMergesVetoed() {
-        return MERGES_VETOED.sum();
-    }
-
     public static void recordItemScanExpanded() {
         ITEM_SCANS_EXPANDED.increment();
     }

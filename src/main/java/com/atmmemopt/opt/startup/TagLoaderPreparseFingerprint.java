@@ -176,24 +176,8 @@ public final class TagLoaderPreparseFingerprint {
         return lastFingerprint;
     }
 
-    public static int getLastRegistries() {
-        return lastRegistries;
-    }
-
-    public static int getLastTags() {
-        return lastTags;
-    }
-
-    public static int getLastEntries() {
-        return lastEntries;
-    }
-
     public static long getUpdates() {
         return updates;
-    }
-
-    public static long getLastComputeMs() {
-        return lastComputeMs;
     }
 
     /** Status reset used by tests and by the diagnostics command. */

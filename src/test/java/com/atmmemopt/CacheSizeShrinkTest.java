@@ -11,10 +11,11 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
 import org.junit.jupiter.api.Test;
 
-import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.util.Map;
 
+import static com.atmmemopt.CacheTrimLifecycleTest.newIdentityHolder;
+import static com.atmmemopt.CacheTrimLifecycleTest.rawMap;
+import static com.atmmemopt.CacheTrimLifecycleTest.setTrimEnabled;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
@@ -308,23 +309,5 @@ class CacheSizeShrinkTest {
             JeiTypedItemStackOptHelper.endRegistration();
             JeiTypedItemStackOptHelper.clearCache();
         }
-    }
-
-    @SuppressWarnings("unchecked")
-    private static Map<Object, Object> rawMap(Class<?> owner, String fieldName) throws Exception {
-        Field field = owner.getDeclaredField(fieldName);
-        field.setAccessible(true);
-        return (Map<Object, Object>) field.get(null);
-    }
-
-    private static void setTrimEnabled(Class<?> owner, boolean enabled) throws Exception {
-        Field field = owner.getDeclaredField("trimEnabled");
-        field.setAccessible(true);
-        field.setBoolean(null, enabled);
-    }
-
-    @SuppressWarnings("unchecked")
-    private static Holder<Item> newIdentityHolder() {
-        return (Holder<Item>) (Holder<?>) Holder.direct(new Object());
     }
 }

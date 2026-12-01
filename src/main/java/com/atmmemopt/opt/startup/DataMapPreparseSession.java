@@ -31,21 +31,9 @@ public final class DataMapPreparseSession {
      * Non-null slots are pre-parsed values; {@code null} slots must be executed by vanilla
      * {@code readData} at that exact position.
      */
-    public static final class ReplayPlan {
-        private final Object[] slots;
-        private final int replayedCount;
-
-        private ReplayPlan(Object[] slots, int replayedCount) {
-            this.slots = slots;
-            this.replayedCount = replayedCount;
-        }
-
+    public record ReplayPlan(Object[] slots, int replayedCount) {
         public int size() {
             return slots.length;
-        }
-
-        public int replayedCount() {
-            return replayedCount;
         }
 
         public int fallbackCount() {
@@ -71,16 +59,7 @@ public final class DataMapPreparseSession {
         }
     }
 
-    private static final class Unit {
-        private final Object[] resources;
-        private final Object[] parsed;
-        private final int replayedCount;
-
-        private Unit(Object[] resources, Object[] parsed, int replayedCount) {
-            this.resources = resources;
-            this.parsed = parsed;
-            this.replayedCount = replayedCount;
-        }
+    private record Unit(Object[] resources, Object[] parsed, int replayedCount) {
     }
 
     private final Map<Object, IdentityHashMap<Object, Unit>> units = new HashMap<>();
@@ -177,15 +156,15 @@ public final class DataMapPreparseSession {
             return null;
         }
         Unit unit = byAttachment.get(attachmentType);
-        if (unit == null || unit.resources.length != identityKeys.size()) {
+        if (unit == null || unit.resources().length != identityKeys.size()) {
             return null;
         }
-        for (int i = 0; i < unit.resources.length; i++) {
-            if (unit.resources[i] != identityKeys.get(i)) {
+        for (int i = 0; i < unit.resources().length; i++) {
+            if (unit.resources()[i] != identityKeys.get(i)) {
                 return null;
             }
         }
-        return new ReplayPlan(unit.parsed, unit.replayedCount);
+        return new ReplayPlan(unit.parsed(), unit.replayedCount());
     }
 
     /**
@@ -208,7 +187,7 @@ public final class DataMapPreparseSession {
             return -1;
         }
         Unit unit = byAttachment.get(attachmentType);
-        return unit == null ? -1 : unit.resources.length;
+        return unit == null ? -1 : unit.resources().length;
     }
 
     public int unitCount() {

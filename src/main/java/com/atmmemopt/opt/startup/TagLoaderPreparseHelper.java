@@ -1,17 +1,11 @@
 package com.atmmemopt.opt.startup;
 
 import com.atmmemopt.config.AtmMemOptConfig;
-import com.atmmemopt.opt.concurrent.AtmMemOptWorkers;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.Callable;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Future;
 import java.util.concurrent.atomic.LongAdder;
 
 /**
@@ -133,118 +127,19 @@ public final class TagLoaderPreparseHelper {
      * after vanilla completes.
      */
     public static <T> Batch<T> parseAll(List<Input<T>> inputs, boolean parallel) {
-        if (inputs == null || inputs.isEmpty()) {
-            return new Batch<>(new ArrayList<>(), false);
-        }
-        List<Outcome<T>> outcomes = new ArrayList<>(inputs.size());
-        if (!parallel) {
-            for (Input<T> input : inputs) {
-                outcomes.add(runSequentially(input));
-            }
-            return new Batch<>(outcomes, false);
-        }
-
-        int n = inputs.size();
-        int step = CHUNK_SIZE;
-        int chunkCount = (n + step - 1) / step;
-        ExecutorService pool = AtmMemOptWorkers.getPool();
-        List<Future<Outcome<T>[]>> futures = new ArrayList<>(Collections.nCopies(chunkCount, null));
-        boolean interrupted = false;
-        for (int c = 0; c < chunkCount; c++) {
-            int start = c * step;
-            int end = Math.min(n, start + step);
-            try {
-                WORKER_TASKS.increment();
-                futures.set(c, pool.submit(() -> {
-                    @SuppressWarnings("unchecked")
-                    Outcome<T>[] slots = new Outcome[end - start];
-                    for (int k = 0; k < slots.length; k++) {
-                        if (Thread.currentThread().isInterrupted()) {
-                            // Clear the pool thread's interrupt so the shared pool stays usable,
-                            // then fail the rest of this chunk so the whole session is discarded.
-                            Thread.interrupted();
-                            for (int j = k; j < slots.length; j++) {
-                                slots[j] = Outcome.fail(
-                                        new InterruptedException("TagLoader preparse worker interrupted"), true);
-                            }
-                            break;
-                        }
-                        Input<T> input = inputs.get(start + k);
-                        try {
-                            slots[k] = Outcome.ok(input.parser.call(), true);
-                        } catch (Throwable t) {
-                            slots[k] = Outcome.fail(t, true);
-                        }
-                    }
-                    return slots;
-                }));
-            } catch (RuntimeException rejected) {
-                // Pool rejected the chunk (shutdown race): run it on the caller, exactly stock.
-                futures.set(c, null);
-            }
-        }
-
-        for (int c = 0; c < chunkCount; c++) {
-            int start = c * step;
-            int end = Math.min(n, start + step);
-            Future<Outcome<T>[]> future = futures.get(c);
-            if (future == null) {
-                for (int i = start; i < end; i++) {
-                    outcomes.add(runSequentially(inputs.get(i)));
-                }
-                continue;
-            }
-            try {
-                Outcome<T>[] slots = future.get();
-                if (slots == null || slots.length != end - start) {
-                    // Unexpected worker output: fail the chunk so the caller re-runs it stock.
-                    for (int i = start; i < end; i++) {
-                        outcomes.add(Outcome.fail(
-                                new IllegalStateException("Null or mis-sized TagLoader preparse outcome"), true));
-                    }
-                    continue;
-                }
-                for (Outcome<T> slot : slots) {
-                    outcomes.add(slot != null ? slot
-                            : Outcome.fail(new IllegalStateException("Null TagLoader preparse outcome"), true));
-                }
-            } catch (InterruptedException ie) {
-                interrupted = true;
-                // Cancel queued chunks; never interrupt a running read-only chunk because the
-                // caller must be able to run its exact sequential fallback cleanly.
-                for (Future<Outcome<T>[]> pending : futures) {
-                    if (pending != null && !pending.isDone()) {
-                        pending.cancel(false);
-                    }
-                }
-                // Fill every remaining input so outcomes.size() == inputs.size() holds.
-                for (int i = start; i < n; i++) {
-                    outcomes.add(Outcome.fail(ie, true));
-                }
-                // Leave the flag clear until the caller's vanilla load has finished; the mixin
-                // restores it at RETURN.
-                Thread.interrupted();
-                break;
-            } catch (ExecutionException ee) {
-                Throwable cause = ee.getCause() != null ? ee.getCause() : ee;
-                for (int i = start; i < end; i++) {
-                    outcomes.add(Outcome.fail(cause, true));
-                }
-            } catch (RuntimeException cancelled) {
-                for (int i = start; i < end; i++) {
-                    outcomes.add(Outcome.fail(cancelled, true));
-                }
-            }
-        }
-        return new Batch<>(outcomes, interrupted);
-    }
-
-    private static <T> Outcome<T> runSequentially(Input<T> input) {
-        try {
-            return Outcome.ok(input.parser.call(), false);
-        } catch (Throwable t) {
-            return Outcome.fail(t, false);
-        }
+        return ChunkedPreparseExecutor.execute(
+                inputs,
+                parallel,
+                CHUNK_SIZE,
+                "TagLoader preparse",
+                "Null or mis-sized TagLoader preparse outcome",
+                true,
+                input -> input.parser,
+                WORKER_TASKS::increment,
+                null,
+                Outcome::new,
+                Batch::new
+        );
     }
 
     public static void recordSessionStarted() {

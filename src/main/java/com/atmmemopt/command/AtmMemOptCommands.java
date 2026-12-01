@@ -1,5 +1,8 @@
 package com.atmmemopt.command;
 
+import static com.atmmemopt.command.AtmMemOptServerCommands.fmtMB;
+import static com.atmmemopt.command.AtmMemOptServerCommands.sendAndLog;
+
 import com.atmmemopt.AtmMemOpt;
 import com.atmmemopt.config.AtmMemOptConfig;
 import com.atmmemopt.diag.NativeImageTracker;
@@ -610,18 +613,6 @@ public final class AtmMemOptCommands {
             executeNativeImageReport(source);
         }
         return 1;
-    }
-
-    private static void sendAndLog(CommandSourceStack source, StringBuilder logBuf, Component msg) {
-        source.sendSuccess(() -> msg, false);
-        logBuf.append(msg.getString()).append('\n');
-    }
-
-    private static String fmtMB(long bytes) {
-        if (bytes < 0) {
-            return "N/A";
-        }
-        return String.format("%.1f MB", bytes / (1024.0 * 1024.0));
     }
 
     /** Lazy bridge; only initialized when JEI is actually loaded (JEI API types in helper). */

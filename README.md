@@ -4,7 +4,7 @@ Personal memory, rendering, tick, I/O, and load-time optimization mod for **All 
 
 - **Version:** `0.1.2` (+ Waves 13–30 updates)
 - **Minecraft:** 1.21.1 / **NeoForge:** 21.1.266 / **Java:** 21
-- **Status:** In-game verified on ATM10 v8.6 (v0.1.2 benchmarked with 0 missing recipes, −1.3 GB heap, and −17.7 s JEI startup; Waves 13–30 add M46 `DataMapLoader` pre-parse, M47 `ServerAdvancementManager` pre-decode, and M48 `TagLoader` pre-parse all default ON, M34 expanded to 16 namespaces, M35 `SoftReference` memoization with `ReferenceQueue` pruning, M12/M28 epoch-based cold-entry cache shrink, and raised M17 quad cap). Verified in CI with 292 JUnit 5 unit, property, and Mixin safety-contract tests.
+- **Status:** In-game verified on ATM10 v8.6 (v0.1.2 benchmarked with 0 missing recipes, −1.3 GB heap, and −17.7 s JEI startup; Waves 13–30 add M46 `DataMapLoader` pre-parse, M47 `ServerAdvancementManager` pre-decode, and M48 `TagLoader` pre-parse all default ON, M34 expanded to 16 namespaces, M35 `SoftReference` memoization with `ReferenceQueue` pruning, M12/M28 epoch-based cold-entry cache shrink, and raised M17 quad cap). Verified in CI with 301 JUnit 5 unit, property, and Mixin safety-contract tests.
 - **License:** MIT
 
 > ⚠️ Built and tuned for one specific ATM10 (v8.6, 400+ mods) setup. It patches internals of Minecraft, NeoForge, and other mods via Mixins, so it may behave differently on other mod sets or versions. Use at your own risk. Every category and module can be switched off individually (see [Configuration](#configuration)).

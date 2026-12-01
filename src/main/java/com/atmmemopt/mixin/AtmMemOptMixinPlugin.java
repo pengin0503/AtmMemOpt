@@ -131,10 +131,11 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
         // the ModConfigSpec value is not consulted, so a change requires a restart.
         if (relative.startsWith("diag.")) {
             boolean enabled = AtmMemOptConfig.getEarlyBoolean("enableNativeImageDiagnostics", false);
-            if (enabled && relative.equals("diag.NativeImageDiagMixin")) {
+            boolean applied = recordAndReturn("M5", enabled);
+            if (applied && relative.equals("diag.NativeImageDiagMixin")) {
                 com.atmmemopt.diag.NativeImageTracker.markMixinApplied();
             }
-            return recordAndReturn("M5", enabled);
+            return applied;
         }
 
         // Module 6: ItemEnchantments interning
