@@ -42,8 +42,10 @@ public class JeiRegistrationWindowMixin {
         JeiUidMemoizationHelper.endRegistration();
         JeiTypedItemStackOptHelper.endRegistration();
         // M28: JEI's registration phase is the transient-allocation peak for
-        // NormalizedTypedItem(Stack) instances. Once registration is over, drop only the
-        // cache nodes whose weak referents are already cleared; live entries stay cached.
+        // NormalizedTypedItem(Stack) instances. Once registration is over, drop cleared
+        // weak refs and evict cold (one-shot / untouched-in-epoch) entries while retaining
+        // hot entries that were looked up during registration.
         JeiTypedItemStackOptHelper.trimClearedEntries();
+        JeiTypedItemStackOptHelper.shrinkColdEntries();
     }
 }

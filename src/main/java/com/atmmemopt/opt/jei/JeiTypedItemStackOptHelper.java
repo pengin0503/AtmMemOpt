@@ -10,6 +10,7 @@ import java.lang.ref.ReferenceQueue;
 import java.lang.ref.WeakReference;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.LongAdder;
 
 /**
@@ -38,15 +39,32 @@ public final class JeiTypedItemStackOptHelper {
     private static final LongAdder EVICTIONS = new LongAdder();
     private static final LongAdder TRIM_RUNS = new LongAdder();
     private static final LongAdder TRIM_PURGED = new LongAdder();
+    private static final LongAdder SHRINK_RUNS = new LongAdder();
+    private static final LongAdder SHRINK_EVICTED = new LongAdder();
+
+    /**
+     * Conservative per-entry metadata size estimate (KeyedPatchedRef ~64 B from Spark heap
+     * summary; excludes CHM Node overhead so reported savings never over-estimate).
+     */
+    private static final long ESTIMATED_BYTES_PER_ENTRY = 64L;
+
+    /**
+     * Monotonic epoch counter for cold-entry detection. Entries start with lastHitEpoch = 0
+     * on insertion and are stamped with CURRENT_EPOCH on any cache hit. At shrink time, any
+     * entry with lastHitEpoch < currentEpoch had zero hits in the current epoch and is evicted.
+     */
+    private static final AtomicInteger CURRENT_EPOCH = new AtomicInteger(1);
 
     private static volatile int cachedMaxEntries = 262144;
     private static volatile boolean configLoaded = false;
-    /** Runtime mirror of RAM + M28 + enablePostLoadCacheTrim; trim is a no-op when false. */
+    /** Runtime mirror of RAM + M28 + enablePostLoadCacheTrim; trim/shrink is a no-op when false. */
     private static volatile boolean trimEnabled = true;
-    /** Active-burst guard: trim is a no-op while a JEI registration burst is in flight. */
+    /** Active-burst guard: trim/shrink is a no-op while a JEI registration burst is in flight. */
     private static volatile boolean registrationActive = false;
     private static volatile int lastTrimBefore = 0;
     private static volatile int lastTrimAfter = 0;
+    private static volatile int lastShrinkBefore = 0;
+    private static volatile int lastShrinkAfter = 0;
 
     private JeiTypedItemStackOptHelper() {
     }
@@ -95,6 +113,7 @@ public final class JeiTypedItemStackOptHelper {
         if (fastRef != null) {
             Object cached = fastRef.get();
             if (cached != null) {
+                fastRef.touch(CURRENT_EPOCH.get());
                 if (cached != instance) {
                     PLAIN_HITS.increment();
                 }
@@ -116,6 +135,7 @@ public final class JeiTypedItemStackOptHelper {
             if (existingRef != null) {
                 Object cached = existingRef.get();
                 if (cached != null) {
+                    existingRef.touch(CURRENT_EPOCH.get());
                     if (cached != instance) {
                         PLAIN_HITS.increment();
                     }
@@ -159,6 +179,7 @@ public final class JeiTypedItemStackOptHelper {
         if (fastRef != null) {
             Object cached = fastRef.get();
             if (cached != null) {
+                fastRef.touch(CURRENT_EPOCH.get());
                 if (cached != instance) {
                     PATCHED_HITS.increment();
                 }
@@ -179,6 +200,7 @@ public final class JeiTypedItemStackOptHelper {
             if (existingRef != null) {
                 Object cached = existingRef.get();
                 if (cached != null) {
+                    existingRef.touch(CURRENT_EPOCH.get());
                     if (cached != instance) {
                         PATCHED_HITS.increment();
                     }
@@ -253,6 +275,78 @@ public final class JeiTypedItemStackOptHelper {
         lastTrimBefore = before;
         lastTrimAfter = after;
         return purged;
+    }
+
+    /**
+     * Cold-entry shrink for JEI registration-end lifecycle points.
+     *
+     * <p>Evicts plain and patched entries with {@code lastHitEpoch < currentEpoch} — i.e.,
+     * one-shot entries inserted during JEI registration that were never looked up again, or
+     * entries untouched across an entire epoch. Any entry looked up during the current epoch
+     * has {@code lastHitEpoch == currentEpoch} and is retained.
+     *
+     * <p>Correctness proof:
+     * <ul>
+     *   <li>M28 is a pure interning/dedup cache for immutable JEI NormalizedTypedItem(Stack)
+     *       instances: a miss simply returns and re-interns the caller's equal instance.</li>
+     *   <li>Removals use {@code computeIfPresent} with strict reference identity ({@code v == ref})
+     *       and re-check {@code v.lastHitEpoch < epoch} under the CHM bin lock, so a concurrent
+     *       replacement or concurrent hit cannot be lost or corrupted.</li>
+     *   <li>Never runs while {@code registrationActive} is true or {@code trimEnabled} is false.</li>
+     * </ul>
+     *
+     * @return number of cold entries evicted (0 when trim is disabled or registration is active)
+     */
+    public static int shrinkColdEntries() {
+        if (!trimEnabled || registrationActive) {
+            return 0;
+        }
+        int epoch = CURRENT_EPOCH.get();
+        int before = PLAIN_CACHE.size() + PATCHED_CACHE.size();
+        int evicted = 0;
+        for (Map.Entry<Holder<Item>, KeyedPlainRef> entry : PLAIN_CACHE.entrySet()) {
+            KeyedPlainRef value = entry.getValue();
+            if (value.lastHitEpoch < epoch && removePlainIfCold(entry.getKey(), value, epoch)) {
+                evicted++;
+            }
+        }
+        for (Map.Entry<PatchKey, KeyedPatchedRef> entry : PATCHED_CACHE.entrySet()) {
+            KeyedPatchedRef value = entry.getValue();
+            if (value.lastHitEpoch < epoch && removePatchedIfCold(value, epoch)) {
+                evicted++;
+            }
+        }
+        CURRENT_EPOCH.compareAndSet(epoch, epoch == Integer.MAX_VALUE ? 1 : epoch + 1);
+        int after = PLAIN_CACHE.size() + PATCHED_CACHE.size();
+        SHRINK_RUNS.increment();
+        SHRINK_EVICTED.add(evicted);
+        lastShrinkBefore = before;
+        lastShrinkAfter = after;
+        return evicted;
+    }
+
+    private static boolean removePlainIfCold(Holder<Item> key, KeyedPlainRef ref, int epoch) {
+        final boolean[] removed = {false};
+        PLAIN_CACHE.computeIfPresent(key, (k, v) -> {
+            if (v == ref && v.lastHitEpoch < epoch) {
+                removed[0] = true;
+                return null;
+            }
+            return v;
+        });
+        return removed[0];
+    }
+
+    private static boolean removePatchedIfCold(KeyedPatchedRef ref, int epoch) {
+        final boolean[] removed = {false};
+        PATCHED_CACHE.computeIfPresent(ref, (k, v) -> {
+            if (v == ref && v.lastHitEpoch < epoch) {
+                removed[0] = true;
+                return null;
+            }
+            return v;
+        });
+        return removed[0];
     }
 
     /** Drains cleared refs from the queue and returns the number of cache entries removed. */
@@ -338,6 +432,26 @@ public final class JeiTypedItemStackOptHelper {
         return lastTrimAfter;
     }
 
+    public static long getShrinkRuns() {
+        return SHRINK_RUNS.sum();
+    }
+
+    public static long getShrinkEvicted() {
+        return SHRINK_EVICTED.sum();
+    }
+
+    public static int getLastShrinkBefore() {
+        return lastShrinkBefore;
+    }
+
+    public static int getLastShrinkAfter() {
+        return lastShrinkAfter;
+    }
+
+    public static long getEstimatedShrinkBytesFreed() {
+        return SHRINK_EVICTED.sum() * ESTIMATED_BYTES_PER_ENTRY;
+    }
+
     public static int getPlainCacheSize() {
         drainQueue();
         return PLAIN_CACHE.size();
@@ -354,10 +468,18 @@ public final class JeiTypedItemStackOptHelper {
 
     private static final class KeyedPlainRef extends WeakReference<Object> {
         final Holder<Item> key;
+        /** 0 = never hit since insertion; otherwise the CURRENT_EPOCH of the most recent hit. */
+        volatile int lastHitEpoch;
 
         KeyedPlainRef(Holder<Item> key, Object referent, ReferenceQueue<Object> queue) {
             super(referent, queue);
             this.key = key;
+        }
+
+        void touch(int epoch) {
+            if (lastHitEpoch != epoch) {
+                lastHitEpoch = epoch;
+            }
         }
     }
 
@@ -385,6 +507,8 @@ public final class JeiTypedItemStackOptHelper {
         final Holder<Item> itemHolder;
         final WeakReference<DataComponentPatch> patchRef;
         final int hash;
+        /** 0 = never hit since insertion; otherwise the CURRENT_EPOCH of the most recent hit. */
+        volatile int lastHitEpoch;
 
         KeyedPatchedRef(
                 Holder<Item> itemHolder, DataComponentPatch patch,
@@ -394,6 +518,12 @@ public final class JeiTypedItemStackOptHelper {
             this.itemHolder = itemHolder;
             this.patchRef = new WeakReference<>(patch);
             this.hash = mixHash(itemHolder, patch);
+        }
+
+        void touch(int epoch) {
+            if (lastHitEpoch != epoch) {
+                lastHitEpoch = epoch;
+            }
         }
 
         @Override

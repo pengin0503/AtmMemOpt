@@ -149,13 +149,14 @@ public class AtmMemOpt {
     }
 
     /**
-     * M12 reload/startup-completion trim shared by the TagsUpdatedEvent and client
-     * resource-reload hooks. Package-visible so unit tests exercise the exact entry point
-     * used by those hooks. No-op while {@link ResourceLocationOptHelper#beginReload()} is
+     * M12 reload/startup-completion trim and cold-entry shrink shared by the TagsUpdatedEvent
+     * and client resource-reload hooks. Package-visible so unit tests exercise the exact entry
+     * point used by those hooks. No-op while {@link ResourceLocationOptHelper#beginReload()} is
      * active or {@code enablePostLoadCacheTrim} is false.
      */
     static int onReloadCompletion() {
-        return ResourceLocationOptHelper.trimClearedEntries();
+        return ResourceLocationOptHelper.trimClearedEntries()
+                + ResourceLocationOptHelper.shrinkColdEntries();
     }
 
     private static void clearWorldScopedCaches() {
