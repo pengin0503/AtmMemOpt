@@ -71,10 +71,7 @@ final class ChunkedPreparseExecutor {
                     @SuppressWarnings("unchecked")
                     Slot<T>[] slots = new Slot[end - start];
                     for (int k = 0; k < slots.length; k++) {
-                        if (Thread.currentThread().isInterrupted()) {
-                            if (clearWorkerInterrupt) {
-                                Thread.interrupted();
-                            }
+                        if (clearWorkerInterrupt ? Thread.interrupted() : Thread.currentThread().isInterrupted()) {
                             for (int j = k; j < slots.length; j++) {
                                 slots[j] = new Slot<>(null,
                                         new InterruptedException(label + " worker interrupted"), true);
