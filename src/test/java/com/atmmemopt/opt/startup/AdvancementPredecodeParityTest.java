@@ -380,12 +380,12 @@ class AdvancementPredecodeParityTest {
         }
         assertTreeParity(off.tree(), on.tree);
 
-        // The condition skip and four malformed/duplicate entries fall back live; every other
-        // entry is served from the session.
+        // The condition skip, two duplicate identities, and three malformed entries fall back live;
+        // every other entry is served from the session.
         assertEquals(input.size(), build.session.hookCalls());
-        assertEquals(build.session.eligibleCount(), build.session.replayedCount());
-        assertEquals(3, build.session.liveFallbacks(),
-                "one condition-bearing entry and two duplicate identities take the live fallback");
+        assertEquals(build.session.predecodedCount(), build.session.replayedCount());
+        assertEquals(6, build.session.liveFallbacks(),
+                "one condition-bearing, two duplicate identities, and three malformed entries take the live fallback");
     }
 
     @Test
@@ -402,31 +402,137 @@ class AdvancementPredecodeParityTest {
                 AdvancementPredecodeSession.build(input, ops(), true);
         AdvancementPredecodeSession session = build.session;
         assertNotNull(session);
-        assertEquals(3, session.errorCount(), "three undecodable entries must be captured as errors");
+        assertEquals(3, session.errorCount(), "three undecodable entries must be counted as worker errors");
 
         for (String id : List.of("test:missing_criteria", "test:json_null", "test:json_array")) {
             JsonElement json = input.get(ResourceLocation.parse(id));
-            AdvancementPredecodeSession.Outcome outcome = session.lookup(json);
-            assertNotNull(outcome);
-            assertNotNull(outcome.error);
-            RuntimeException live = assertThrows(RuntimeException.class,
+            assertNull(session.lookup(json),
+                    "failed worker outcome must not be cached so live vanilla decode surfaces the exact error for " + id);
+            assertThrows(RuntimeException.class,
                     () -> ICondition.getWithWithConditionsCodec(
                             Advancement.CONDITIONAL_CODEC, ops(), json),
-                    "vanilla decode must fail for " + id);
-            Throwable replayed = assertThrows(Throwable.class,
-                    () -> AdvancementPredecodeSession.valueOrRethrow(outcome));
-            assertEquals(live.getClass(), replayed.getClass(), "cached error class for " + id);
-            assertEquals(live.getMessage(), replayed.getMessage(), "cached error message for " + id);
+                    "vanilla live decode must still fail for " + id);
         }
 
         ServerAdvancementManager off = vanillaApply(input);
         ReplayResult on = replay(input, session, ops());
         assertEquals(loadedIds(off), new ArrayList<>(on.holders.keySet()));
         assertEquals(64, on.holders.size(), "only the three malformed entries are skipped");
+        assertEquals(3, session.liveFallbacks(), "all three malformed entries must fall back to live vanilla decode");
     }
 
     @Test
-    void cachedNonRuntimeThrowableIsWrappedSoVanillaCatchStillSkipsOnlyThatEntry() throws Exception {
+    void flakyWorkerExceptionRecoversSequentiallyOnCallingThread() throws Exception {
+        Map<ResourceLocation, JsonElement> input = newInput();
+        for (int i = 0; i < 64; i++) {
+            put(input, "test:stable_" + i, flat("s" + i));
+        }
+        JsonElement flakyJson = JsonParser.parseString(flat("flaky_exc"));
+        ResourceLocation flakyId = ResourceLocation.parse("test:flaky_exc");
+        input.put(flakyId, flakyJson);
+
+        AtomicInteger flakyCalls = new AtomicInteger();
+        AdvancementPredecodeSession.Build build = AdvancementPredecodeSession.build(
+                input, true, json -> {
+                    if (json == flakyJson && flakyCalls.incrementAndGet() == 1) {
+                        throw new java.util.ConcurrentModificationException("transient parallel codec race");
+                    }
+                    return ICondition.getWithWithConditionsCodec(
+                            Advancement.CONDITIONAL_CODEC, ops(), json);
+                });
+        AdvancementPredecodeSession session = build.session;
+        assertNotNull(session);
+        assertEquals(1, session.errorCount());
+        assertNull(session.lookup(flakyJson),
+                "transient worker RuntimeException must not be cached in outcomes");
+
+        ReplayResult on = replay(input, session, ops());
+        assertEquals(1, session.liveFallbacks(), "flaky entry must fall back to sequential live decode");
+        assertNotNull(on.holders.get(flakyId),
+                "sequential live decode must recover the advancement after a parallel-only exception");
+        assertEquals(65, on.holders.size());
+    }
+
+    @Test
+    void flakyWorkerEmptyOutcomeRecoversSequentiallyOnCallingThread() throws Exception {
+        Map<ResourceLocation, JsonElement> input = newInput();
+        for (int i = 0; i < 64; i++) {
+            put(input, "test:stable_" + i, flat("s" + i));
+        }
+        JsonElement flakyJson = JsonParser.parseString(flat("flaky_empty"));
+        ResourceLocation flakyId = ResourceLocation.parse("test:flaky_empty");
+        input.put(flakyId, flakyJson);
+
+        AtomicInteger flakyCalls = new AtomicInteger();
+        AdvancementPredecodeSession.Build build = AdvancementPredecodeSession.build(
+                input, true, json -> {
+                    if (json == flakyJson && flakyCalls.incrementAndGet() == 1) {
+                        return Optional.empty();
+                    }
+                    return ICondition.getWithWithConditionsCodec(
+                            Advancement.CONDITIONAL_CODEC, ops(), json);
+                });
+        AdvancementPredecodeSession session = build.session;
+        assertNotNull(session);
+        assertEquals(0, session.errorCount());
+        assertNull(session.lookup(flakyJson),
+                "worker Optional.empty() must not be cached in outcomes");
+
+        ReplayResult on = replay(input, session, ops());
+        assertEquals(1, session.liveFallbacks(), "empty worker outcome must be re-verified sequentially");
+        assertNotNull(on.holders.get(flakyId),
+                "sequential live decode must recover the advancement after a parallel-only empty");
+        assertEquals(65, on.holders.size());
+    }
+
+    @Test
+    void predecodeApplyWarmsConditionContextBeforeSubmittingWorkersAndFailsClosed() throws Exception {
+        try (InputStream in = AdvancementPredecodeParityTest.class.getClassLoader()
+                .getResourceAsStream("com/atmmemopt/mixin/startup/AdvancementPredecodeMixin.class")) {
+            assertNotNull(in, "AdvancementPredecodeMixin.class must be on the test classpath");
+            ClassNode node = new ClassNode();
+            new ClassReader(in).accept(node, ClassReader.SKIP_FRAMES);
+            MethodNode predecodeApply = null;
+            for (MethodNode method : node.methods) {
+                if ("atmmemopt$predecodeApply".equals(method.name)) {
+                    predecodeApply = method;
+                    break;
+                }
+            }
+            assertNotNull(predecodeApply, "atmmemopt$predecodeApply must exist");
+
+            int getContextIdx = -1;
+            int getAllTagsIdx = -1;
+            int buildIdx = -1;
+            int idx = 0;
+            for (AbstractInsnNode insn : predecodeApply.instructions) {
+                if (insn instanceof MethodInsnNode call) {
+                    if ("atmmemopt$getConditionContext".equals(call.name) && getContextIdx == -1) {
+                        getContextIdx = idx;
+                    } else if ("getAllTags".equals(call.name) && getAllTagsIdx == -1) {
+                        getAllTagsIdx = idx;
+                    } else if ("build".equals(call.name)
+                            && "com/atmmemopt/opt/startup/AdvancementPredecodeSession".equals(call.owner)
+                            && buildIdx == -1) {
+                        buildIdx = idx;
+                    }
+                }
+                idx++;
+            }
+            assertTrue(getContextIdx >= 0, "atmmemopt$predecodeApply must fetch ConditionContext");
+            assertTrue(getAllTagsIdx > getContextIdx,
+                    "atmmemopt$predecodeApply must warm ConditionContext via getAllTags()");
+            assertTrue(buildIdx > getAllTagsIdx,
+                    "ConditionContext warm-up must happen on the calling thread before AdvancementPredecodeSession.build");
+            boolean catchesRuntime = predecodeApply.tryCatchBlocks.stream()
+                    .anyMatch(tcb -> "java/lang/RuntimeException".equals(tcb.type));
+            assertTrue(catchesRuntime,
+                    "warm-up RuntimeException must be caught so setup fails closed to the vanilla loop");
+        }
+    }
+
+    @Test
+    void cachedNonRuntimeThrowableIsNotCachedAndValueOrRethrowWrapsCheckedExceptions() throws Exception {
         Map<ResourceLocation, JsonElement> input = newInput();
         for (int i = 0; i < 64; i++) {
             put(input, "test:checked_" + i, flat("c" + i));
@@ -440,16 +546,17 @@ class AdvancementPredecodeParityTest {
                     if (json == checkedJson) {
                         throw checked;
                     }
-                    return Optional.empty();
+                    return ICondition.getWithWithConditionsCodec(
+                            Advancement.CONDITIONAL_CODEC, ops(), json);
                 });
         assertNotNull(build.session);
-        AdvancementPredecodeSession.Outcome outcome = build.session.lookup(checkedJson);
-        assertNotNull(outcome);
-        assertSame(checked, outcome.error);
+        assertNull(build.session.lookup(checkedJson),
+                "worker checked exception must not be cached; calling thread falls back to live decode");
         RuntimeException wrapped = assertThrows(RuntimeException.class,
-                () -> AdvancementPredecodeSession.valueOrRethrow(outcome));
+                () -> AdvancementPredecodeSession.valueOrRethrow(
+                        AdvancementPredecodeSession.Outcome.fail(checked)));
         assertSame(checked, wrapped.getCause(),
-                "checked throwables are wrapped, preserving the cause for vanilla's Exception catch");
+                "valueOrRethrow still wraps checked throwables if ever called directly");
     }
 
     @Test
@@ -619,7 +726,7 @@ class AdvancementPredecodeParityTest {
     }
 
     @Test
-    void jsonNullAndNonObjectValuesRemainEligibleAndReplayTheirVanillaErrors() throws Exception {
+    void jsonNullAndNonObjectValuesFallBackLiveAndSurfaceExactVanillaErrors() throws Exception {
         Map<ResourceLocation, JsonElement> input = newInput();
         for (int i = 0; i < 64; i++) {
             put(input, "test:ok_" + i, flat("o" + i));
@@ -630,16 +737,15 @@ class AdvancementPredecodeParityTest {
         AdvancementPredecodeSession session =
                 AdvancementPredecodeSession.build(input, ops(), true).session;
         assertNotNull(session);
-        AdvancementPredecodeSession.Outcome jsonNull = session.lookup(JsonNull.INSTANCE);
-        assertNotNull(jsonNull, "JsonNull is a real identity and can be predecoded (and fail)");
-        assertNotNull(jsonNull.error);
+        assertNull(session.lookup(JsonNull.INSTANCE),
+                "failed worker outcome for JsonNull must not be cached; live decode surfaces vanilla error");
         assertEquals(2, session.errorCount());
 
         ServerAdvancementManager off = vanillaApply(input);
         ReplayResult on = replay(input, session, ops());
         assertEquals(loadedIds(off), new ArrayList<>(on.holders.keySet()));
         assertEquals(64, on.holders.size());
-        assertEquals(0, session.liveFallbacks(),
-                "both undecodable condition-free values have session outcomes and are replayed");
+        assertEquals(2, session.liveFallbacks(),
+                "both undecodable values fall back to live vanilla decode");
     }
 }

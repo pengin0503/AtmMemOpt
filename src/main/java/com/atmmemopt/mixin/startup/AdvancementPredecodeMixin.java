@@ -10,6 +10,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.DynamicOps;
 import net.minecraft.advancements.Advancement;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.ServerAdvancementManager;
 import net.minecraft.server.packs.resources.ResourceManager;
@@ -83,8 +84,13 @@ public abstract class AdvancementPredecodeMixin {
         }
 
         try {
-            ConditionalOps<JsonElement> ops =
-                    ((ContextAwareReloadListenerInvoker) (Object) this).atmmemopt$makeConditionalOps();
+            ContextAwareReloadListenerInvoker invoker =
+                    (ContextAwareReloadListenerInvoker) (Object) this;
+            // Warm the shared ConditionContext tag map on the calling thread before submitting
+            // work to the pool, matching M32 (RecipeManagerMixin). Any RuntimeException fails
+            // closed to the exact vanilla loop.
+            invoker.atmmemopt$getConditionContext().getAllTags(Registries.ITEM);
+            ConditionalOps<JsonElement> ops = invoker.atmmemopt$makeConditionalOps();
             AdvancementPredecodeSession.Build build =
                     AdvancementPredecodeSession.build(input, ops, true);
             if (build.session != null) {

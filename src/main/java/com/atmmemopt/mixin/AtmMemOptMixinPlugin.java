@@ -327,6 +327,17 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
             return recordAndReturn("M30", AtmMemOptConfig.getEarlyBoolean("enableHopperOpt", true));
         }
 
+        // Shared invoker for ContextAwareReloadListener (used by M32, M35, M46, M47).
+        // Must precede the generic recipe.* branch below so disabling M32+M35 does not
+        // break M46 or M47 with ClassCastException.
+        if (relative.equals("recipe.ContextAwareReloadListenerInvoker")) {
+            boolean applied32 = AtmMemOptConfig.getEarlyBoolean("enableParallelRecipeDecode", true);
+            boolean applied35 = AtmMemOptConfig.getEarlyBoolean("enableRecipeMemoization", true);
+            boolean applied46 = AtmMemOptConfig.getEarlyBoolean("enableDataMapPreparse", false);
+            boolean applied47 = AtmMemOptConfig.getEarlyBoolean("enableAdvancementPredecode", false);
+            return applied32 || applied35 || applied46 || applied47;
+        }
+
         // Modules 32 + 35 (World Load): RecipeManager.apply() is shared by both. The mixin is
         // applied if either toggle is on; its single injector dispatches to the enabled body.
         // RecipeManager is a vanilla class present on both physical sides; no mod gate.

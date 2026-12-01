@@ -151,4 +151,68 @@ class AtmMemOptMixinPluginVerificationTest {
             degraded.clear();
         }
     }
+
+    @Test
+    void contextAwareReloadListenerInvokerGateMatrix() throws Exception {
+        String target = "net.neoforged.neoforge.resource.ContextAwareReloadListener";
+        String invoker = "com.atmmemopt.mixin.recipe.ContextAwareReloadListenerInvoker";
+        Field early = com.atmmemopt.config.AtmMemOptConfig.class.getDeclaredField("earlyValues");
+        early.setAccessible(true);
+        Object previous = early.get(null);
+        AtmMemOptMixinPlugin plugin = new AtmMemOptMixinPlugin();
+        try {
+            // All four off -> false
+            early.set(null, java.util.Map.of(
+                    "enableParallelRecipeDecode", "false",
+                    "enableRecipeMemoization", "false",
+                    "enableDataMapPreparse", "false",
+                    "enableAdvancementPredecode", "false"));
+            assertFalse(plugin.shouldApplyMixin(target, invoker),
+                    "invoker must not apply when M32, M35, M46 and M47 are all OFF");
+
+            // M32 only -> true
+            early.set(null, java.util.Map.of(
+                    "enableParallelRecipeDecode", "true",
+                    "enableRecipeMemoization", "false",
+                    "enableDataMapPreparse", "false",
+                    "enableAdvancementPredecode", "false"));
+            assertTrue(plugin.shouldApplyMixin(target, invoker), "invoker must apply for M32");
+
+            // M35 only -> true
+            early.set(null, java.util.Map.of(
+                    "enableParallelRecipeDecode", "false",
+                    "enableRecipeMemoization", "true",
+                    "enableDataMapPreparse", "false",
+                    "enableAdvancementPredecode", "false"));
+            assertTrue(plugin.shouldApplyMixin(target, invoker), "invoker must apply for M35");
+
+            // M32+M35 OFF + M46 ON -> true
+            early.set(null, java.util.Map.of(
+                    "enableParallelRecipeDecode", "false",
+                    "enableRecipeMemoization", "false",
+                    "enableDataMapPreparse", "true",
+                    "enableAdvancementPredecode", "false"));
+            assertTrue(plugin.shouldApplyMixin(target, invoker),
+                    "invoker must apply when M32+M35 are OFF and M46 is ON");
+
+            // M32+M35 OFF + M47 ON -> true
+            early.set(null, java.util.Map.of(
+                    "enableParallelRecipeDecode", "false",
+                    "enableRecipeMemoization", "false",
+                    "enableDataMapPreparse", "false",
+                    "enableAdvancementPredecode", "true"));
+            assertTrue(plugin.shouldApplyMixin(target, invoker),
+                    "invoker must apply when M32+M35 are OFF and M47 is ON");
+
+            // All four ON -> true
+            early.set(null, java.util.Map.of(
+                    "enableParallelRecipeDecode", "true",
+                    "enableRecipeMemoization", "true",
+                    "enableDataMapPreparse", "true",
+                    "enableAdvancementPredecode", "true"));
+            assertTrue(plugin.shouldApplyMixin(target, invoker), "invoker must apply when all four are ON");
+        } finally {
+            early.set(null, previous);
+        }
+    }
 }

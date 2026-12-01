@@ -229,6 +229,9 @@ public final class AdvancementPredecodeSession {
 
         IdentityHashMap<JsonElement, Outcome> outcomes = new IdentityHashMap<>();
         boolean workerInterrupted = false;
+        boolean anyError = false;
+        int predecoded = 0;
+        int errors = 0;
         for (int c = 0; c < chunkCount; c++) {
             // Every chunk was appended by the sequential submit loop above; a submit failure
             // returns Build.NONE immediately, so this index is always present.
@@ -245,9 +248,26 @@ public final class AdvancementPredecodeSession {
                         cancelNotDone(futures);
                         return Build.NONE;
                     }
-                    if (outcome.error instanceof InterruptedException) {
-                        workerInterrupted = true;
+                    if (outcome.error != null) {
+                        errors++;
+                        if (outcome.error instanceof InterruptedException) {
+                            workerInterrupted = true;
+                        } else if (outcome.error instanceof Error) {
+                            // A JVM-level error may be transient; never replay a partial/uncertain run.
+                            anyError = true;
+                        }
+                        // Non-Error worker exceptions are NOT stored in outcomes: lookup(json)
+                        // returns null so the calling thread falls back to sequential vanilla
+                        // decoding, recovering any parallel-only codec race while preserving exact
+                        // vanilla error/skip behavior for genuinely broken advancements.
+                        continue;
                     }
+                    if (outcome.value == null || outcome.value.isEmpty()) {
+                        // Empty worker outcomes are NOT stored in outcomes so they are re-verified
+                        // sequentially on the calling thread.
+                        continue;
+                    }
+                    predecoded++;
                     outcomes.put(eligibleInputs.get(c * CHUNK_SIZE + k), outcome);
                 }
             } catch (InterruptedException interrupted) {
@@ -265,26 +285,8 @@ public final class AdvancementPredecodeSession {
             }
         }
 
-        if (workerInterrupted) {
-            // An interrupted worker means partial outcomes; fail closed to the vanilla loop.
-            return Build.NONE;
-        }
-
-        boolean anyError = false;
-        int predecoded = 0;
-        int errors = 0;
-        for (Outcome outcome : outcomes.values()) {
-            if (outcome.error != null) {
-                errors++;
-                if (outcome.error instanceof Error) {
-                    // A JVM-level error may be transient; never replay a partial/uncertain run.
-                    anyError = true;
-                }
-            } else {
-                predecoded++;
-            }
-        }
-        if (anyError) {
+        if (workerInterrupted || anyError) {
+            // An interrupted worker or JVM-level Error means partial/uncertain outcomes; fail closed.
             return Build.NONE;
         }
 
