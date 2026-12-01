@@ -90,6 +90,21 @@ class AtmMemOptConfigDefaultsTest {
                         + "ItemStack/FluidStack content UIDs); static MI maps are touched only by "
                         + "plugin-side registration before addRecipes, so no registry-order or "
                         + "shared-mutable-state dependence applies to the worker path.");
+        AUDITED_M34_NAMESPACES.put("ironfurnaces",
+                "Wave 27 bytecode audit of ironfurnaces-neoforge-1.21.1-4.3.2 (ATM10 v8.6 exact "
+                        + "JAR): all 3 categories (RecipeCategoryGeneratorBlasting, "
+                        + "RecipeCategoryGeneratorRegular, RecipeCategoryGeneratorSmoking) use "
+                        + "batched addRecipes calls, pure addSlot(INPUT).addIngredients(...) in "
+                        + "setRecipe with zero putfield/putstatic, default IRecipeCategory.isHandled, "
+                        + "no BuiltInRegistries access on the worker path, and standard ItemStack "
+                        + "content UIDs.");
+        AUDITED_M34_NAMESPACES.put("framedblocks",
+                "Wave 27 bytecode audit of FramedBlocks-10.6.3 (ATM10 v8.6 exact JAR): single "
+                        + "category FramingSawRecipeCategory (framedblocks:framing_saw) uses a "
+                        + "single batched addRecipes call, all final category/recipe/calculation "
+                        + "fields, zero putfield/putstatic in setRecipe, read-only "
+                        + "FramingSawRecipeCache lookups, default isHandled, no BuiltInRegistries "
+                        + "iteration on the worker path, and standard ItemStack content UIDs.");
     }
 
     @Test
@@ -138,17 +153,18 @@ class AtmMemOptConfigDefaultsTest {
         assertEquals(
                 "minecraft,farmersdelight,create,botanypots,xycraft_machines,irons_spellbooks,"
                         + "silentgear,generatorgalore,industrialforegoing,mekanism,ae2,enderio,"
-                        + "immersiveengineering,modern_industrialization",
+                        + "immersiveengineering,modern_industrialization,ironfurnaces,framedblocks",
                 AtmMemOptConfig.JEI_PARALLEL_CATEGORY_ALLOWLIST.getDefault());
     }
 
     @Test
-    void jeiParallelAllowlistDefaultHasFourteenJustifiedNamespaces() {
+    void jeiParallelAllowlistDefaultHasSixteenJustifiedNamespaces() {
         Set<String> defaults =
                 JeiParallelCategoryPolicy.parseNamespaces(AtmMemOptConfig.JEI_PARALLEL_CATEGORY_ALLOWLIST.getDefault());
-        assertEquals(14, defaults.size(),
-                "The audited M34 allowlist must stay at exactly 14 namespaces: the original 13 "
-                        + "plus modern_industrialization, which passed the full static audit criteria.");
+        assertEquals(16, defaults.size(),
+                "The audited M34 allowlist must stay at exactly 16 namespaces: the original 13, "
+                        + "Wave 20's modern_industrialization, and Wave 27's ironfurnaces and "
+                        + "framedblocks, all of which passed the full static audit criteria.");
         assertEquals(AUDITED_M34_NAMESPACES.keySet(), defaults);
         for (Map.Entry<String, String> entry : AUDITED_M34_NAMESPACES.entrySet()) {
             assertTrue(defaults.contains(entry.getKey()), "allowlist lost audited namespace " + entry.getKey());
