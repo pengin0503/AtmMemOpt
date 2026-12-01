@@ -39,7 +39,7 @@ class AtmMemOptMixinPluginVerificationTest {
     void missingTargetMethodsDegradeOnlyEnabledModules() throws Exception {
         Set<String> applied = moduleSet("APPLIED_MODULES");
         Set<String> degraded = moduleSet("DEGRADED_MODULES");
-        List<String> modules = List.of("M32", "M35", "M33", "M34", "M45", "M47", "M8a");
+        List<String> modules = List.of("M32", "M35", "M33", "M34", "M45", "M47", "M48", "M8a");
         try {
             applied.addAll(modules);
             degraded.clear();
@@ -53,6 +53,8 @@ class AtmMemOptMixinPluginVerificationTest {
                     "com.atmmemopt.mixin.tick.BiomeManagerCacheMixin", null);
             plugin.postApply("net/minecraft/server/ServerAdvancementManager", new ClassNode(),
                     "com.atmmemopt.mixin.startup.AdvancementPredecodeMixin", null);
+            plugin.postApply("net/minecraft/tags/TagLoader", new ClassNode(),
+                    "com.atmmemopt.mixin.tags.TagLoaderLoadPreparseMixin", null);
 
             assertTrue(AtmMemOptMixinPlugin.isModuleDegraded("M32"));
             assertTrue(AtmMemOptMixinPlugin.isModuleDegraded("M35"));
@@ -60,6 +62,7 @@ class AtmMemOptMixinPluginVerificationTest {
             assertTrue(AtmMemOptMixinPlugin.isModuleDegraded("M34"));
             assertTrue(AtmMemOptMixinPlugin.isModuleDegraded("M45"));
             assertTrue(AtmMemOptMixinPlugin.isModuleDegraded("M47"));
+            assertTrue(AtmMemOptMixinPlugin.isModuleDegraded("M48"));
             assertFalse(AtmMemOptMixinPlugin.isModuleDegraded("M8a"), "unrelated module must stay unchanged");
             assertEquals("ON (DEGRADED)", AtmMemOptServerCommands.formatModuleState("M45", true));
         } finally {
@@ -72,7 +75,7 @@ class AtmMemOptMixinPluginVerificationTest {
     void resolvedTargetMethodsDoNotDegrade() throws Exception {
         Set<String> applied = moduleSet("APPLIED_MODULES");
         Set<String> degraded = moduleSet("DEGRADED_MODULES");
-        List<String> modules = List.of("M32", "M35", "M33", "M34", "M45", "M47");
+        List<String> modules = List.of("M32", "M35", "M33", "M34", "M45", "M47", "M48");
         try {
             applied.addAll(modules);
             degraded.clear();
@@ -90,6 +93,9 @@ class AtmMemOptMixinPluginVerificationTest {
             plugin.postApply("net/minecraft/server/ServerAdvancementManager",
                     classWith("apply", APPLY_DESC, "lambda$apply$0", "()V"),
                     "com.atmmemopt.mixin.startup.AdvancementPredecodeMixin", null);
+            plugin.postApply("net/minecraft/tags/TagLoader",
+                    classWith("load", "(Lnet/minecraft/server/packs/resources/ResourceManager;)Ljava/util/Map;"),
+                    "com.atmmemopt.mixin.tags.TagLoaderLoadPreparseMixin", null);
 
             for (String module : modules) {
                 assertFalse(AtmMemOptMixinPlugin.isModuleDegraded(module), module + " should not degrade");
@@ -98,6 +104,44 @@ class AtmMemOptMixinPluginVerificationTest {
         } finally {
             applied.removeAll(modules);
             degraded.clear();
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void tagLoaderLoadPreparseMixinGatesOnItsOwnDefaultOffFlag() throws Exception {
+        java.lang.reflect.Field early =
+                com.atmmemopt.config.AtmMemOptConfig.class.getDeclaredField("earlyValues");
+        early.setAccessible(true);
+        Object previous = early.get(null);
+        Set<String> applied = moduleSet("APPLIED_MODULES");
+        java.lang.reflect.Field byCategoryField =
+                AtmMemOptMixinPlugin.class.getDeclaredField("APPLIED_BY_CATEGORY");
+        byCategoryField.setAccessible(true);
+        java.util.Map<com.atmmemopt.OptCategory, Set<String>> byCategory =
+                (java.util.Map<com.atmmemopt.OptCategory, Set<String>>) byCategoryField.get(null);
+        String mixin = "com.atmmemopt.mixin.tags.TagLoaderLoadPreparseMixin";
+        try {
+            early.set(null, java.util.Map.of("enableTagLoaderLoadPreparse", "false"));
+            AtmMemOptMixinPlugin plugin = new AtmMemOptMixinPlugin();
+            assertFalse(plugin.shouldApplyMixin("net/minecraft/tags/TagLoader", mixin),
+                    "flag OFF must inject no tag-load code at all");
+            assertFalse(AtmMemOptMixinPlugin.isModuleApplied("M48"));
+            assertFalse(AtmMemOptMixinPlugin.isModuleApplied("M16"),
+                    "the generic tags.* M16 branch must not claim M48");
+
+            early.set(null, java.util.Map.of("enableTagLoaderLoadPreparse", "true"));
+            assertTrue(plugin.shouldApplyMixin("net/minecraft/tags/TagLoader", mixin));
+            assertTrue(AtmMemOptMixinPlugin.isModuleApplied("M48"));
+            assertEquals(com.atmmemopt.OptCategory.LOAD,
+                    com.atmmemopt.OptCategory.ofModule("M48"));
+        } finally {
+            applied.remove("M48");
+            Set<String> load = byCategory.get(com.atmmemopt.OptCategory.LOAD);
+            if (load != null) {
+                load.remove("M48");
+            }
+            early.set(null, previous);
         }
     }
 
