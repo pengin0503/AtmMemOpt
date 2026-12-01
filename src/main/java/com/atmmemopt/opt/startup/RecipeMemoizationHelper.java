@@ -16,6 +16,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.lang.ref.Reference;
+import java.lang.ref.ReferenceQueue;
 import java.lang.ref.SoftReference;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -93,6 +95,23 @@ public final class RecipeMemoizationHelper {
 
     /** Values are soft so memory pressure can reclaim decoded recipes without losing correctness. */
     private static final LinkedHashMap<String, SoftReference<Cached>> CACHE = new LinkedHashMap<>();
+    /**
+     * Queue the GC notifies when it reclaims a value. Polling it makes pruning O(reclaimed)
+     * instead of O(cache size): the previous full-map scan ran on every store once the cache
+     * was at capacity. Each reference carries its key so a queued entry can only remove the
+     * slot it belongs to (see {@link #pruneReclaimedLocked()}).
+     */
+    private static final ReferenceQueue<Cached> REF_QUEUE = new ReferenceQueue<>();
+
+    /** A soft value that remembers its cache key, so queue polling can drop exactly its slot. */
+    private static final class KeyedSoftReference extends SoftReference<Cached> {
+        private final String key;
+
+        private KeyedSoftReference(String key, Cached referent, ReferenceQueue<? super Cached> queue) {
+            super(referent, queue);
+            this.key = key;
+        }
+    }
     /** M-11: snapshot-guarded digest; CACHE itself and its locking are unchanged. */
     private static final ScriptDigestCache SCRIPT_DIGEST = new ScriptDigestCache();
     private static final AtomicLong HITS = new AtomicLong();
@@ -302,26 +321,29 @@ public final class RecipeMemoizationHelper {
                     return;
                 }
             }
-            if (RecipeMemoizationPolicy.shouldClearForCapacity(CACHE.size(), 1, maxEntries)) {
-                // Kept: the memo must never grow past its configured bound.
-                clear(ClearReason.CAPACITY_OVERFLOW);
-            }
-            CACHE.put(key, new SoftReference<>(new Cached(decoded)));
+            // No capacity-clear step here: canMemoize(size + 1) passing is exactly
+            // !shouldClearForCapacity(size, 1, maxEntries), so a whole-cache clear on this
+            // path is unreachable dead code. At capacity the store is refused after pruning
+            // (unchanged behaviour); the CAPACITY_OVERFLOW label stays in ClearReason for
+            // status reporting and is still exercised by the clear-reason tests via clear().
+            CACHE.put(key, new KeyedSoftReference(key, new Cached(decoded), REF_QUEUE));
             STORES.incrementAndGet();
         }
     }
 
     /**
-     * Removes map slots whose soft value has already been reclaimed. Returns the number of
-     * dead slots dropped; each one is counted as a reclaim. Caller must hold the CACHE lock.
+     * Removes map slots whose soft value the GC has already reclaimed, by polling the
+     * reference queue. Returns the number of dead slots dropped; each one is counted as a
+     * reclaim. Caller must hold the CACHE lock. Removal is identity-checked
+     * ({@code remove(key, ref)}): a key may have been re-stored with a fresh live reference
+     * after its old one was enqueued, and that live entry must never be dropped.
      */
     private static int pruneReclaimedLocked() {
         int pruned = 0;
-        Iterator<Map.Entry<String, SoftReference<Cached>>> it = CACHE.entrySet().iterator();
-        while (it.hasNext()) {
-            SoftReference<Cached> ref = it.next().getValue();
-            if (ref == null || ref.get() == null) {
-                it.remove();
+        Reference<? extends Cached> ref;
+        while ((ref = REF_QUEUE.poll()) != null) {
+            if (ref instanceof KeyedSoftReference keyedRef
+                    && CACHE.remove(keyedRef.key, keyedRef)) {
                 pruned++;
             }
         }
@@ -339,6 +361,9 @@ public final class RecipeMemoizationHelper {
                 return false;
             }
             ref.clear();
+            // clear() alone does not enqueue; make the queue observe the reclaim exactly
+            // as the GC would, so pruneReclaimedLocked() can find this slot.
+            ref.enqueue();
             return true;
         }
     }

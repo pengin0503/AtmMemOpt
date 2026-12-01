@@ -16,12 +16,24 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>The duplication was structural: {@code AtmMemOptServerCommands.appendCommonModulesStatus()}
  * (shared by the client and server detail commands) already emitted the M35 line, and the
  * client detail command emitted a second one. A byte-code-level check would need an ASM
- * dependency, so this contract test pins the single production emitter by inspecting the
- * command sources from the project root, which Gradle always runs tests from.
+ * dependency, and executing the command needs a server environment, so this contract test
+ * pins the single production emitter by inspecting the command sources, located from the
+ * test class's own code-source location (with a {@code user.dir} fallback).
  */
 class M35StatusSingleEmissionTest {
 
+    /**
+     * Locates the command sources. The test class's own code-source location (Gradle's
+     * {@code build/classes/java/test}) is tried first, so the lookup does not depend on the
+     * process working directory; the {@code user.dir} walk-up stays as a fallback for IDE
+     * runs with a different classes layout. Unit tests in this project always run from the
+     * source tree via Gradle, never from a packaged JAR.
+     */
     private static Path sourceRoot() throws IOException {
+        Path fromClasses = fromCodeSourceLocation();
+        if (fromClasses != null) {
+            return fromClasses;
+        }
         Path dir = Path.of(System.getProperty("user.dir")).toAbsolutePath();
         for (int depth = 0; depth < 8 && dir != null; depth++, dir = dir.getParent()) {
             if (Files.isDirectory(dir.resolve("src/main/java/com/atmmemopt/command"))) {
@@ -29,6 +41,25 @@ class M35StatusSingleEmissionTest {
             }
         }
         throw new IOException("cannot locate src/main/java from " + System.getProperty("user.dir"));
+    }
+
+    private static Path fromCodeSourceLocation() {
+        try {
+            java.net.URL location = M35StatusSingleEmissionTest.class
+                    .getProtectionDomain().getCodeSource().getLocation();
+            if (location == null) {
+                return null;
+            }
+            Path dir = Path.of(location.toURI()).toAbsolutePath();
+            for (int depth = 0; depth < 8 && dir != null; depth++, dir = dir.getParent()) {
+                if (Files.isDirectory(dir.resolve("src/main/java/com/atmmemopt/command"))) {
+                    return dir.resolve("src/main/java/com/atmmemopt/command");
+                }
+            }
+        } catch (Exception ignored) {
+            // Fall through to the user.dir walk-up.
+        }
+        return null;
     }
 
     private static String read(String fileName) throws IOException {

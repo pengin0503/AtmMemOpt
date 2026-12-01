@@ -348,6 +348,39 @@ class RecipeMemoizationRetentionTest {
     }
 
     @Test
+    void pruneNeverDropsARestoredLiveEntry() throws Exception {
+        Field maxEntries = RecipeMemoizationHelper.class.getDeclaredField("maxEntries");
+        maxEntries.setAccessible(true);
+        Object previous = maxEntries.get(null);
+        try {
+            maxEntries.setInt(null, 3);
+            RecipeMemoizationHelper.store("wave17:stale:a", Optional.empty());
+            RecipeMemoizationHelper.store("wave17:stale:b", Optional.empty());
+            RecipeMemoizationHelper.store("wave17:stale:c", Optional.empty());
+            // Reclaim a, then re-store it before any prune polls the queue: the old
+            // reference is still enqueued while a fresh live reference owns the key.
+            assertTrue(RecipeMemoizationHelper.reclaimForTest("wave17:stale:a"));
+            assertTrue(RecipeMemoizationHelper.lookup("wave17:stale:a").isEmpty(),
+                    "reclaimed lookup misses and drops the dead slot");
+            RecipeMemoizationHelper.store("wave17:stale:a", Optional.empty());
+            assertTrue(RecipeMemoizationHelper.lookup("wave17:stale:a").isPresent(),
+                    "re-stored entry must be live again");
+            long reclaimedBefore = RecipeMemoizationHelper.getReclaimedCount();
+            // Filling the cache forces a prune; the stale queued reference must not
+            // delete the live entry stored under the same key.
+            RecipeMemoizationHelper.store("wave17:stale:d", Optional.empty());
+            assertTrue(RecipeMemoizationHelper.lookup("wave17:stale:a").isPresent(),
+                    "prune must never drop a live entry re-stored under a reclaimed key");
+            assertTrue(RecipeMemoizationHelper.lookup("wave17:stale:d").isEmpty(),
+                    "the cache is full, so the new key is still refused");
+            assertEquals(reclaimedBefore, RecipeMemoizationHelper.getReclaimedCount(),
+                    "the stale queued reference must not be counted as a fresh reclaim");
+        } finally {
+            maxEntries.set(null, previous);
+        }
+    }
+
+    @Test
     void statusExposesRetentionCountersOnOneLine() {
         String status = RecipeMemoizationHelper.status();
         assertTrue(status.contains("reclaimed="), status);
