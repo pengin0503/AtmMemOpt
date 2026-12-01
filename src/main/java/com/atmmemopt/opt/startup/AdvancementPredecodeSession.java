@@ -9,7 +9,6 @@ import net.neoforged.neoforge.common.conditions.ConditionalOps;
 import net.neoforged.neoforge.common.conditions.ICondition;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -191,13 +190,13 @@ public final class AdvancementPredecodeSession {
         int n = eligibleInputs.size();
         int chunkCount = (n + CHUNK_SIZE - 1) / CHUNK_SIZE;
         ExecutorService pool = AtmMemOptWorkers.getPool();
-        List<Future<Outcome[]>> futures = new ArrayList<>(Collections.nCopies(chunkCount, null));
+        List<Future<Outcome[]>> futures = new ArrayList<>(chunkCount);
 
         for (int c = 0; c < chunkCount; c++) {
             int start = c * CHUNK_SIZE;
             int end = Math.min(n, start + CHUNK_SIZE);
             try {
-                futures.set(c, pool.submit(() -> {
+                futures.add(pool.submit(() -> {
                     Outcome[] slots = new Outcome[end - start];
                     for (int k = 0; k < slots.length; k++) {
                         if (Thread.currentThread().isInterrupted()) {
@@ -231,11 +230,9 @@ public final class AdvancementPredecodeSession {
         IdentityHashMap<JsonElement, Outcome> outcomes = new IdentityHashMap<>();
         boolean workerInterrupted = false;
         for (int c = 0; c < chunkCount; c++) {
+            // Every chunk was appended by the sequential submit loop above; a submit failure
+            // returns Build.NONE immediately, so this index is always present.
             Future<Outcome[]> future = futures.get(c);
-            if (future == null) {
-                cancelNotDone(futures);
-                return Build.NONE;
-            }
             try {
                 Outcome[] slots = future.get();
                 if (slots == null || slots.length != Math.min(n, c * CHUNK_SIZE + CHUNK_SIZE) - c * CHUNK_SIZE) {

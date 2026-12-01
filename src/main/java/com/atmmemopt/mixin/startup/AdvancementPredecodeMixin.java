@@ -53,9 +53,15 @@ public abstract class AdvancementPredecodeMixin {
     private static final ThreadLocal<AdvancementPredecodeSession> ATMMEMOPT$ACTIVE_PREDECODE =
             new ThreadLocal<>();
 
-    /** True when a worker wait was interrupted; restored after the vanilla loop completes. */
+    /**
+     * Per-thread "a caller interrupt was cleared and must be restored" flag. Kept in a
+     * {@link ThreadLocal} like {@link #ATMMEMOPT$ACTIVE_PREDECODE}: the same manager's
+     * {@code apply} may be entered from more than one thread, so an instance field could be
+     * clobbered by another thread or restored on the wrong thread.
+     */
     @Unique
-    private boolean atmmemopt$restoreInterrupt;
+    private static final ThreadLocal<Boolean> ATMMEMOPT$RESTORE_INTERRUPT =
+            ThreadLocal.withInitial(() -> false);
 
     @Inject(method = ATMMEMOPT$APPLY, at = @At("HEAD"), require = 0)
     private void atmmemopt$predecodeApply(
@@ -66,7 +72,9 @@ public abstract class AdvancementPredecodeMixin {
     ) {
         // Clear any stale session left by an uncaught Error in an earlier apply.
         ATMMEMOPT$ACTIVE_PREDECODE.remove();
-        this.atmmemopt$restoreInterrupt = false;
+        // Also clear the per-thread interrupt-restore flag before the early flag check can
+        // return, so stale state from an earlier apply on this thread never leaks into this one.
+        ATMMEMOPT$RESTORE_INTERRUPT.remove();
 
         // The mixin is only applied when the early-read flag was true at startup; re-checking
         // keeps a manually constructed manager (or a test) on the exact vanilla path.
@@ -82,7 +90,7 @@ public abstract class AdvancementPredecodeMixin {
             if (build.session != null) {
                 ATMMEMOPT$ACTIVE_PREDECODE.set(build.session);
             }
-            this.atmmemopt$restoreInterrupt = build.restoreInterrupt;
+            ATMMEMOPT$RESTORE_INTERRUPT.set(build.restoreInterrupt);
         } catch (RuntimeException setupFailure) {
             // Any setup doubt: discard the session, let the exact vanilla loop decode live.
             ATMMEMOPT$ACTIVE_PREDECODE.remove();
@@ -152,8 +160,12 @@ public abstract class AdvancementPredecodeMixin {
                                 + "(the feature is a no-op until the pinned target is updated).");
             }
         }
-        if (this.atmmemopt$restoreInterrupt) {
-            this.atmmemopt$restoreInterrupt = false;
+        // Restore the interrupt on exactly the thread whose clear was recorded, and always
+        // remove the value so nothing leaks into a later apply on the same thread. This runs
+        // regardless of whether a session was published.
+        boolean restoreInterrupt = ATMMEMOPT$RESTORE_INTERRUPT.get();
+        ATMMEMOPT$RESTORE_INTERRUPT.remove();
+        if (restoreInterrupt) {
             Thread.currentThread().interrupt();
         }
     }

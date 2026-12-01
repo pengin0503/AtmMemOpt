@@ -35,6 +35,7 @@ import org.objectweb.asm.tree.MethodNode;
 import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -556,6 +557,45 @@ class AdvancementPredecodeParityTest {
                 "the interrupt flag must be clear while the vanilla fallback runs");
         assertEquals(80, loadedIds(vanillaApply(input)).size(),
                 "vanilla must still complete the load after interruption");
+    }
+
+    @Test
+    void interruptRestoreFlagIsPerThreadAndStaleStateDoesNotLeak() throws Exception {
+        Class<?> mixin = Class.forName("com.atmmemopt.mixin.startup.AdvancementPredecodeMixin");
+        assertThrows(NoSuchFieldException.class,
+                () -> mixin.getDeclaredField("atmmemopt$restoreInterrupt"),
+                "the restore flag must not be an instance field on the manager/mixin");
+        Field flagField = mixin.getDeclaredField("ATMMEMOPT$RESTORE_INTERRUPT");
+        assertTrue(Modifier.isStatic(flagField.getModifiers()),
+                "the restore flag must be static so concurrent applies share the ThreadLocal");
+        assertTrue(Modifier.isFinal(flagField.getModifiers()));
+        assertEquals(ThreadLocal.class, flagField.getType());
+        flagField.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        ThreadLocal<Boolean> flag = (ThreadLocal<Boolean>) flagField.get(null);
+
+        try {
+            flag.remove();
+            flag.set(true);
+            AtomicBoolean otherThreadSaw = new AtomicBoolean(true);
+            Thread other = new Thread(() -> {
+                otherThreadSaw.set(flag.get());
+                flag.set(true);
+                flag.remove();
+            }, "m47-test-restore-flag");
+            other.start();
+            other.join(5000);
+            assertFalse(other.isAlive(), "the probe thread must finish");
+            assertFalse(otherThreadSaw.get(),
+                    "another thread must not observe this thread's restore flag");
+            assertTrue(flag.get(),
+                    "this thread's restore flag must survive another thread's write/remove");
+            flag.remove();
+            assertFalse(flag.get(),
+                    "remove() must reset the per-thread flag so a later apply starts clean");
+        } finally {
+            flag.remove();
+        }
     }
 
     @Test
