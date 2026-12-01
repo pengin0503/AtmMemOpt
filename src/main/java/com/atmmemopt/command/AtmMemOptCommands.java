@@ -279,13 +279,8 @@ public final class AtmMemOptCommands {
                 JeiTypedItemStackOptHelper.getLastTrimAfter()
         )).withStyle(ChatFormatting.GREEN));
 
-        boolean m35Cfg = AtmMemOptConfig.ENABLE_RECIPE_MEMOIZATION.get();
-        sendAndLog(source, logBuf, Component.literal(String.format(
-                "%s (%s) | recipeFp=%s (compare ON vs OFF: must match)",
-                RecipeMemoizationHelper.status(),
-                AtmMemOptServerCommands.formatModuleState("M35", m35Cfg),
-                RecipeMemoizationHelper.getFingerprint()
-        )).withStyle(ChatFormatting.GREEN));
+        // M35 is emitted once, by appendCommonModulesStatus() above (shared with the server
+        // command). Do not add a second M35 line here; it duplicated the detail output.
 
         if (ModList.get().isLoaded("jei")) {
             boolean m33Cfg = AtmMemOptConfig.ENABLE_JEI_UID_MEMOIZATION.get();

@@ -16,6 +16,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.lang.ref.Reference;
+import java.lang.ref.ReferenceQueue;
+import java.lang.ref.SoftReference;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.security.MessageDigest;
@@ -40,6 +43,17 @@ import java.util.concurrent.atomic.AtomicLong;
  * global inputs and of its own JSON, so a changed global key simply makes old entries
  * unreachable instead of unsafe; those entries are retained for a possible exact-key return
  * (Wave 13). Every remaining clear is labelled and counted in {@code clearsByReason}.
+ *
+ * <p><b>Wave 17 retention:</b> values are held through {@link SoftReference}s, so the JVM may
+ * reclaim the decoded {@code Recipe<?>} graphs under memory pressure while the tiny
+ * key/wrapper map slots stay behind. A reclaimed value is observed as an ordinary cache miss:
+ * the dead slot is dropped and the M32 path re-decodes the recipe from the identical immutable
+ * inputs (the key embeds the global key, the per-recipe JSON hash and the index). A reclaimed
+ * entry can therefore never be served as a skip or a failure, and it is never counted as a
+ * {@code clearsByReason} clear. Reclaims and the lookups they force to re-decode are counted
+ * separately for status visibility. SoftReference is chosen over a time/idle eviction because
+ * it is exactly as safe (eviction is indistinguishable from "never stored"), needs no
+ * clock/thread/config, and only releases when the JVM actually wants the memory.
  */
 public final class RecipeMemoizationHelper {
     private static final Logger LOGGER = LoggerFactory.getLogger("AtmMemOpt-M35");
@@ -79,13 +93,39 @@ public final class RecipeMemoizationHelper {
         }
     }
 
-    private static final LinkedHashMap<String, Cached> CACHE = new LinkedHashMap<>();
+    /** Values are soft so memory pressure can reclaim decoded recipes without losing correctness. */
+    private static final LinkedHashMap<String, SoftReference<Cached>> CACHE = new LinkedHashMap<>();
+    /**
+     * Queue the GC notifies when it reclaims a value. Polling it makes pruning O(reclaimed)
+     * instead of O(cache size): the previous full-map scan ran on every store once the cache
+     * was at capacity. Each reference carries its key so a queued entry can only remove the
+     * slot it belongs to (see {@link #pruneReclaimedLocked()}).
+     */
+    private static final ReferenceQueue<Cached> REF_QUEUE = new ReferenceQueue<>();
+
+    /** A soft value that remembers its cache key, so queue polling can drop exactly its slot. */
+    private static final class KeyedSoftReference extends SoftReference<Cached> {
+        private final String key;
+
+        private KeyedSoftReference(String key, Cached referent, ReferenceQueue<? super Cached> queue) {
+            super(referent, queue);
+            this.key = key;
+        }
+    }
     /** M-11: snapshot-guarded digest; CACHE itself and its locking are unchanged. */
     private static final ScriptDigestCache SCRIPT_DIGEST = new ScriptDigestCache();
     private static final AtomicLong HITS = new AtomicLong();
     private static final AtomicLong MISSES = new AtomicLong();
     private static final AtomicLong STORES = new AtomicLong();
     private static final AtomicLong CLEARS = new AtomicLong();
+    /** Values observed already reclaimed by the GC (dead {@link SoftReference}s). */
+    private static final AtomicLong RECLAIMED = new AtomicLong();
+    /**
+     * Reclaimed lookups that force the caller to decode again. On the M32 path every such
+     * lookup is decoded immediately, so this is the number of proven fresh decodes prompted by
+     * reclamation (it can trail {@link #RECLAIMED} when dead slots are pruned without lookup).
+     */
+    private static final AtomicLong REDECODED = new AtomicLong();
     /** Accessed under the CACHE monitor, like CACHE itself. All reasons are present (zero included). */
     private static final Map<ClearReason, AtomicLong> CLEARS_BY_REASON = new EnumMap<>(ClearReason.class);
 
@@ -243,10 +283,26 @@ public final class RecipeMemoizationHelper {
         }
     }
 
+    /**
+     * Returns the cached decode result, or empty when the entry is absent <em>or</em> was
+     * reclaimed by the GC. Both cases are identical to the caller: the M32 path decodes the
+     * recipe fresh from the same key inputs and stores the identical value again.
+     */
     public static Optional<Cached> lookup(String key) {
         synchronized (CACHE) {
-            Cached value = CACHE.get(key);
+            SoftReference<Cached> ref = CACHE.get(key);
+            if (ref == null) {
+                MISSES.incrementAndGet();
+                return Optional.empty();
+            }
+            Cached value = ref.get();
             if (value == null) {
+                // Reclaimed under memory pressure: not a skip, not a failure, not a clear.
+                // Drop the dead slot and report an ordinary miss so the caller re-decodes.
+                CACHE.remove(key);
+                RECLAIMED.incrementAndGet();
+                // The M32 path decodes on every empty lookup, so this is a proven re-decode.
+                REDECODED.incrementAndGet();
                 MISSES.incrementAndGet();
                 return Optional.empty();
             }
@@ -258,14 +314,57 @@ public final class RecipeMemoizationHelper {
     public static void store(String key, Optional<WithConditions<Recipe<?>>> decoded) {
         synchronized (CACHE) {
             if (!RecipeMemoizationPolicy.canMemoize(CACHE.size() + 1, maxEntries, true)) {
-                return;
+                // Reclaimed slots are not legitimate occupants. Prune them before giving up so
+                // a pressured cache can refill without a destructive whole-cache clear.
+                pruneReclaimedLocked();
+                if (!RecipeMemoizationPolicy.canMemoize(CACHE.size() + 1, maxEntries, true)) {
+                    return;
+                }
             }
-            if (RecipeMemoizationPolicy.shouldClearForCapacity(CACHE.size(), 1, maxEntries)) {
-                // Kept: the memo must never grow past its configured bound.
-                clear(ClearReason.CAPACITY_OVERFLOW);
-            }
-            CACHE.put(key, new Cached(decoded));
+            // No capacity-clear step here: canMemoize(size + 1) passing is exactly
+            // !shouldClearForCapacity(size, 1, maxEntries), so a whole-cache clear on this
+            // path is unreachable dead code. At capacity the store is refused after pruning
+            // (unchanged behaviour); the CAPACITY_OVERFLOW label stays in ClearReason for
+            // status reporting and is still exercised by the clear-reason tests via clear().
+            CACHE.put(key, new KeyedSoftReference(key, new Cached(decoded), REF_QUEUE));
             STORES.incrementAndGet();
+        }
+    }
+
+    /**
+     * Removes map slots whose soft value the GC has already reclaimed, by polling the
+     * reference queue. Returns the number of dead slots dropped; each one is counted as a
+     * reclaim. Caller must hold the CACHE lock. Removal is identity-checked
+     * ({@code remove(key, ref)}): a key may have been re-stored with a fresh live reference
+     * after its old one was enqueued, and that live entry must never be dropped.
+     */
+    private static int pruneReclaimedLocked() {
+        int pruned = 0;
+        Reference<? extends Cached> ref;
+        while ((ref = REF_QUEUE.poll()) != null) {
+            if (ref instanceof KeyedSoftReference keyedRef
+                    && CACHE.remove(keyedRef.key, keyedRef)) {
+                pruned++;
+            }
+        }
+        if (pruned > 0) {
+            RECLAIMED.addAndGet(pruned);
+        }
+        return pruned;
+    }
+
+    /** Test seam: force-clear one value, exactly as a GC-cleared SoftReference appears. */
+    static boolean reclaimForTest(String key) {
+        synchronized (CACHE) {
+            SoftReference<Cached> ref = CACHE.get(key);
+            if (ref == null || ref.get() == null) {
+                return false;
+            }
+            ref.clear();
+            // clear() alone does not enqueue; make the queue observe the reclaim exactly
+            // as the GC would, so pruneReclaimedLocked() can find this slot.
+            ref.enqueue();
+            return true;
         }
     }
 
@@ -288,11 +387,32 @@ public final class RecipeMemoizationHelper {
     public static String status() {
         synchronized (CACHE) {
             return String.format(
-                    "M35 memo=%s hits=%d misses=%d cache=%d/%d stores=%d clears=%d clearsByReason=%s fp=%s",
+                    "M35 memo=%s hits=%d misses=%d cache=%d/%d live=%d stores=%d clears=%d "
+                            + "clearsByReason=%s reclaimed=%d redecoded=%d fp=%s",
                     enabled ? "ON" : "OFF", HITS.get(), MISSES.get(), CACHE.size(), maxEntries,
-                    STORES.get(), CLEARS.get(), formatClearsByReason(), lastFingerprint
+                    liveCountLocked(), STORES.get(), CLEARS.get(), formatClearsByReason(),
+                    RECLAIMED.get(), REDECODED.get(), lastFingerprint
             );
         }
+    }
+
+    /** Values still strongly reachable in the cache right now (status visibility only). */
+    private static int liveCountLocked() {
+        int live = 0;
+        for (SoftReference<Cached> ref : CACHE.values()) {
+            if (ref != null && ref.get() != null) {
+                live++;
+            }
+        }
+        return live;
+    }
+
+    public static long getReclaimedCount() {
+        return RECLAIMED.get();
+    }
+
+    public static long getRedecodedCount() {
+        return REDECODED.get();
     }
 
     /** Snapshot of all clear reasons (labels with zero clears are included). */
@@ -337,6 +457,8 @@ public final class RecipeMemoizationHelper {
             MISSES.set(0);
             STORES.set(0);
             CLEARS.set(0);
+            RECLAIMED.set(0);
+            REDECODED.set(0);
             for (AtomicLong counter : CLEARS_BY_REASON.values()) {
                 counter.set(0);
             }
