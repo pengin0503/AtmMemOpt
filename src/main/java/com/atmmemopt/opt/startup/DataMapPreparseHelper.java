@@ -2,7 +2,6 @@ package com.atmmemopt.opt.startup;
 
 import com.atmmemopt.config.AtmMemOptConfig;
 import com.atmmemopt.opt.concurrent.AtmMemOptWorkers;
-import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import org.slf4j.Logger;
@@ -171,9 +170,8 @@ public final class DataMapPreparseHelper {
             return false;
         }
         if (element.isJsonArray()) {
-            JsonArray arr = element.getAsJsonArray();
-            for (int i = 0; i < arr.size(); i++) {
-                if (containsConditionsKey(arr.get(i))) {
+            for (JsonElement child : element.getAsJsonArray()) {
+                if (containsConditionsKey(child)) {
                     return true;
                 }
             }
