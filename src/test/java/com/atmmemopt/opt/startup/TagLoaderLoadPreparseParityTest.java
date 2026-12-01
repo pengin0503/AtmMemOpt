@@ -651,21 +651,21 @@ class TagLoaderLoadPreparseParityTest {
     @Test
     void conditionBearingFilesArePrescreenedAndNeverDecodedOnWorkers() throws Exception {
         // Verify recursive condition detection, including depth cap fail-closed.
-        assertFalse(TagLoaderPreparseSession.containsConditionsKey(
+        assertFalse(AdvancementPredecodeSession.containsConditionsKey(
                 JsonParser.parseString("{\"values\":[\"test:a\"]}")));
-        assertTrue(TagLoaderPreparseSession.containsConditionsKey(
+        assertTrue(AdvancementPredecodeSession.containsConditionsKey(
                 JsonParser.parseString("{\"neoforge:conditions\":[{\"type\":\"neoforge:true\"}],\"values\":[\"test:a\"]}")));
-        assertTrue(TagLoaderPreparseSession.containsConditionsKey(
+        assertTrue(AdvancementPredecodeSession.containsConditionsKey(
                 JsonParser.parseString("{\"values\":[{\"id\":\"test:a\",\"neoforge:conditions\":[]}]}")));
 
         JsonObject deep = new JsonObject();
         JsonObject cursor = deep;
-        for (int i = 0; i <= TagLoaderPreparseSession.MAX_CONDITION_SCAN_DEPTH + 2; i++) {
+        for (int i = 0; i <= AdvancementPredecodeSession.MAX_CONDITION_SCAN_DEPTH + 2; i++) {
             JsonObject next = new JsonObject();
             cursor.add("nested", next);
             cursor = next;
         }
-        assertTrue(TagLoaderPreparseSession.containsConditionsKey(deep),
+        assertTrue(AdvancementPredecodeSession.containsConditionsKey(deep),
                 "JSON deeper than MAX_CONDITION_SCAN_DEPTH must fail closed to condition-bearing");
 
         TagLoaderTestFixtures.FakePack pack = new TagLoaderTestFixtures.FakePack("pack");

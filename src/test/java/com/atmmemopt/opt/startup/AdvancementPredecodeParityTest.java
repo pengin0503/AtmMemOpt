@@ -351,7 +351,7 @@ class AdvancementPredecodeParityTest {
         for (int i = 0; i < 74; i++) {
             JsonElement json = input.get(ResourceLocation.parse("test:valid_" + i));
             assertNotNull(session.lookup(json));
-            assertNull(session.lookup(json).error);
+            assertNull(session.lookup(json).error());
         }
     }
 

@@ -52,7 +52,7 @@ public final class AdvancementPredecodeSession {
     static final int MIN_ENTRIES = 64;
 
     /** Depth cap for recursive {@code neoforge:conditions} scanning; exceeding it fails closed. */
-    private static final int MAX_CONDITION_SCAN_DEPTH = 64;
+    static final int MAX_CONDITION_SCAN_DEPTH = 64;
 
     // Cumulative diagnostic counters for /atmmemopt status.
     private static final AtomicLong TOTAL_SESSIONS = new AtomicLong();
