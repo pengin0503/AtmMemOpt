@@ -104,9 +104,9 @@ class AtmMemOptConfigDefaultsTest {
     }
 
     @Test
-    void advancementPredecodeDefaultOff() {
-        assertFalse(AtmMemOptConfig.ENABLE_ADVANCEMENT_PREDECODE.getDefault(),
-                "M47 is experimental and must stay default-OFF until an ON/OFF parity run passes");
+    void advancementPredecodeDefaultOn() {
+        assertTrue(AtmMemOptConfig.ENABLE_ADVANCEMENT_PREDECODE.getDefault(),
+                "M47 is hardened fail-closed (Wave 25) and defaults ON");
     }
 
     @Test

@@ -596,8 +596,8 @@ public final class AtmMemOptConfig {
                 .define("enableDataMapPreparse", true);
 
         ENABLE_ADVANCEMENT_PREDECODE = builder
-                .comment("Module 47 (World Load / Reload, default OFF): Pre-decode condition-free advancement JSON on the bounded worker pool inside ServerAdvancementManager.apply, then serve those exact decoded values (or the exact cached exception) from the unchanged vanilla loop. Condition-bearing entries, duplicate JSON identities, inputs below the internal minimum, and any worker/interruption/Error doubt fall back to exact vanilla decoding. Requires restart (mixin toggle read at startup). EXPERIMENTAL: keep OFF until an ON/OFF ATM10 parity run matches.")
-                .define("enableAdvancementPredecode", false);
+                .comment("Module 47 (World Load / Reload, default ON): Pre-decode condition-free advancement JSON on the bounded worker pool inside ServerAdvancementManager.apply, then serve those exact decoded values from the unchanged vanilla loop. Condition-bearing entries (at any nesting depth), duplicate JSON identities, worker exceptions/empty outcomes, inputs below the internal minimum, and any worker/interruption/Error doubt fail closed to exact sequential vanilla decoding. Requires restart (mixin toggle read at startup).")
+                .define("enableAdvancementPredecode", true);
 
         ENABLE_TAG_LOADER_LOAD_PREPARSE = builder
                 .comment("Module 48 (World Load / Reload, default OFF): Parse tag JSON files on the bounded worker pool before the unchanged sequential TagLoader.load loop replays them in exact pack/file order. Only file parsing is parallel; TagLoader.build (dependency sort + insertion-ordered resolution), replace/removal application, listener order and the reload barrier are unchanged. Small loads, identity mismatches, per-file exceptions and any worker/interruption/Error doubt fall back to the exact stock code path for that item (or the whole load). Requires restart (mixin toggle read at startup). EXPERIMENTAL: keep OFF until an ON/OFF ATM10 parity run matches.")

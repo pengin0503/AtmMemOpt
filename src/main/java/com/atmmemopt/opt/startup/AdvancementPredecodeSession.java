@@ -1,6 +1,7 @@
 package com.atmmemopt.opt.startup;
 
 import com.atmmemopt.opt.concurrent.AtmMemOptWorkers;
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import net.minecraft.advancements.Advancement;
@@ -17,6 +18,7 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Module 47: per-apply pre-decode session for {@code ServerAdvancementManager.apply}.
@@ -48,6 +50,17 @@ public final class AdvancementPredecodeSession {
 
     /** Below this input size the caller runs the exact vanilla loop (no session, no workers). */
     static final int MIN_ENTRIES = 64;
+
+    /** Depth cap for recursive {@code neoforge:conditions} scanning; exceeding it fails closed. */
+    private static final int MAX_CONDITION_SCAN_DEPTH = 64;
+
+    // Cumulative diagnostic counters for /atmmemopt status.
+    private static final AtomicLong TOTAL_SESSIONS = new AtomicLong();
+    private static final AtomicLong TOTAL_PREDECODED = new AtomicLong();
+    private static final AtomicLong TOTAL_REPLAYED = new AtomicLong();
+    private static final AtomicLong TOTAL_FALLBACKS = new AtomicLong();
+    private static final AtomicLong TOTAL_CONDITION_FALLBACKS = new AtomicLong();
+    private static final AtomicLong TOTAL_ABORTED_SESSIONS = new AtomicLong();
 
     /** The exact vanilla decode body; a functional interface keeps the session unit-testable. */
     @FunctionalInterface
@@ -147,8 +160,8 @@ public final class AdvancementPredecodeSession {
         }
         // A caller already interrupted before the pre-decode: submit nothing, leave the flag
         // clear so the vanilla loop can run, and report that it must be restored afterwards.
-        if (Thread.currentThread().isInterrupted()) {
-            Thread.interrupted();
+        if (Thread.interrupted()) {
+            recordAbortedSession();
             return new Build(null, true);
         }
 
@@ -170,8 +183,7 @@ public final class AdvancementPredecodeSession {
             if (json == null) {
                 continue;
             }
-            if (json instanceof JsonObject object
-                    && object.has(ConditionalOps.DEFAULT_CONDITIONS_KEY)) {
+            if (containsConditionsKey(json)) {
                 conditionBearing++;
                 continue;
             }
@@ -180,6 +192,10 @@ public final class AdvancementPredecodeSession {
                 continue;
             }
             eligibleInputs.add(json);
+        }
+
+        if (conditionBearing > 0) {
+            TOTAL_CONDITION_FALLBACKS.addAndGet(conditionBearing);
         }
 
         int eligible = eligibleInputs.size();
@@ -223,6 +239,7 @@ public final class AdvancementPredecodeSession {
                 // Rejection/shutdown race: discard the session and let vanilla run. Cancel any
                 // queued chunk so it cannot start; a running chunk is read-only and may finish.
                 cancelNotDone(futures);
+                recordAbortedSession();
                 return Build.NONE;
             }
         }
@@ -238,12 +255,14 @@ public final class AdvancementPredecodeSession {
                 Outcome[] slots = future.get();
                 if (slots == null || slots.length != Math.min(n, c * CHUNK_SIZE + CHUNK_SIZE) - c * CHUNK_SIZE) {
                     cancelNotDone(futures);
+                    recordAbortedSession();
                     return Build.NONE;
                 }
                 for (int k = 0; k < slots.length; k++) {
                     Outcome outcome = slots[k];
                     if (outcome == null) {
                         cancelNotDone(futures);
+                        recordAbortedSession();
                         return Build.NONE;
                     }
                     if (outcome.error != null) {
@@ -252,6 +271,7 @@ public final class AdvancementPredecodeSession {
                             // An interrupted worker or JVM-level Error means partial/uncertain
                             // outcomes; fail closed immediately instead of waiting on remaining chunks.
                             cancelNotDone(futures);
+                            recordAbortedSession();
                             return Build.NONE;
                         }
                         errors++;
@@ -271,21 +291,67 @@ public final class AdvancementPredecodeSession {
                 }
             } catch (InterruptedException interrupted) {
                 // Abandon the session: cancel every chunk that has not completed, never
-                // interrupt a running chunk, clear the flag for the caller's vanilla fallback.
+                // interrupt a running chunk. The JVM already cleared the interrupt flag
+                // when throwing InterruptedException; Build(null, true) restores it at
+                // RETURN after the vanilla loop runs.
                 cancelNotDone(futures);
-                Thread.interrupted();
+                recordAbortedSession();
                 return new Build(null, true);
             } catch (ExecutionException | CancellationException failure) {
                 cancelNotDone(futures);
+                recordAbortedSession();
                 return Build.NONE;
             } catch (RuntimeException failure) {
                 cancelNotDone(futures);
+                recordAbortedSession();
                 return Build.NONE;
             }
         }
 
+        TOTAL_SESSIONS.incrementAndGet();
+        if (predecoded > 0) {
+            TOTAL_PREDECODED.addAndGet(predecoded);
+        }
         return new Build(new AdvancementPredecodeSession(
                 outcomes, ops, input.size(), eligible, conditionBearing, predecoded, errors), false);
+    }
+
+    /**
+     * Returns {@code true} if {@code json} contains NeoForge's {@code neoforge:conditions} key at
+     * any depth (top-level or nested inside objects/arrays). Fails closed to {@code true} if the
+     * recursion depth exceeds {@link #MAX_CONDITION_SCAN_DEPTH}.
+     */
+    static boolean containsConditionsKey(JsonElement json) {
+        return containsConditionsKey(json, 0);
+    }
+
+    private static boolean containsConditionsKey(JsonElement json, int depth) {
+        if (json == null) {
+            return false;
+        }
+        if (depth >= MAX_CONDITION_SCAN_DEPTH) {
+            return true;
+        }
+        if (json instanceof JsonObject obj) {
+            if (obj.has(ConditionalOps.DEFAULT_CONDITIONS_KEY)) {
+                return true;
+            }
+            for (Map.Entry<String, JsonElement> entry : obj.entrySet()) {
+                if (containsConditionsKey(entry.getValue(), depth + 1)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (json instanceof JsonArray arr) {
+            for (JsonElement element : arr) {
+                if (containsConditionsKey(element, depth + 1)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        return false;
     }
 
     /** Cancel queued (not-yet-started) chunks without interrupting a running read-only chunk. */
@@ -332,10 +398,49 @@ public final class AdvancementPredecodeSession {
 
     public void recordReplay() {
         replayed++;
+        TOTAL_REPLAYED.incrementAndGet();
     }
 
     public void recordLiveFallback() {
         liveFallbacks++;
+        TOTAL_FALLBACKS.incrementAndGet();
+    }
+
+    public static void recordAbortedSession() {
+        TOTAL_ABORTED_SESSIONS.incrementAndGet();
+    }
+
+    public static long getTotalSessions() {
+        return TOTAL_SESSIONS.get();
+    }
+
+    public static long getTotalPredecoded() {
+        return TOTAL_PREDECODED.get();
+    }
+
+    public static long getTotalReplayed() {
+        return TOTAL_REPLAYED.get();
+    }
+
+    public static long getTotalFallbacks() {
+        return TOTAL_FALLBACKS.get();
+    }
+
+    public static long getTotalConditionFallbacks() {
+        return TOTAL_CONDITION_FALLBACKS.get();
+    }
+
+    public static long getTotalAbortedSessions() {
+        return TOTAL_ABORTED_SESSIONS.get();
+    }
+
+    static void resetStatsForTesting() {
+        TOTAL_SESSIONS.set(0);
+        TOTAL_PREDECODED.set(0);
+        TOTAL_REPLAYED.set(0);
+        TOTAL_FALLBACKS.set(0);
+        TOTAL_CONDITION_FALLBACKS.set(0);
+        TOTAL_ABORTED_SESSIONS.set(0);
     }
 
     /** Decode ops used by this session (diagnostics/equivalence only; never identity-compared). */

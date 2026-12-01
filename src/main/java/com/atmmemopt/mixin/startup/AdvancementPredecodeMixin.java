@@ -27,7 +27,7 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * Module 47 (default OFF): {code ServerAdvancementManager.apply} apply-window pre-decode.
+ * Module 47 (default ON): {@code ServerAdvancementManager.apply} apply-window pre-decode.
  *
  * <p>Priority 2000 makes the apply {@code HEAD} hook run after other mods' HEAD hooks, so it
  * sees the same final input map the vanilla loop is about to iterate. Nothing is cancelled:
@@ -79,7 +79,7 @@ public abstract class AdvancementPredecodeMixin {
 
         // The mixin is only applied when the early-read flag was true at startup; re-checking
         // keeps a manually constructed manager (or a test) on the exact vanilla path.
-        if (!AtmMemOptConfig.getEarlyBoolean("enableAdvancementPredecode", false)) {
+        if (!AtmMemOptConfig.getEarlyBoolean("enableAdvancementPredecode", true)) {
             return;
         }
 
@@ -100,6 +100,7 @@ public abstract class AdvancementPredecodeMixin {
         } catch (RuntimeException setupFailure) {
             // Any setup doubt: discard the session, let the exact vanilla loop decode live.
             ATMMEMOPT$ACTIVE_PREDECODE.remove();
+            AdvancementPredecodeSession.recordAbortedSession();
             AtmMemOpt.LOGGER.debug(
                     "[AtmMemOpt] M47: advancement pre-decode setup failed; using the exact vanilla loop.",
                     setupFailure);

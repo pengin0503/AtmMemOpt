@@ -14,6 +14,7 @@ import com.atmmemopt.opt.owo.OwoDerivedOptHelper;
 import com.atmmemopt.opt.patch.DataComponentPatchOptHelper;
 import com.atmmemopt.opt.resloc.ResourceLocationOptHelper;
 import com.atmmemopt.opt.shapes.VoxelShapeOptHelper;
+import com.atmmemopt.opt.startup.AdvancementPredecodeSession;
 import com.atmmemopt.opt.startup.DataMapPreparseHelper;
 import com.atmmemopt.opt.startup.JeiFilterOptHelper;
 import com.atmmemopt.opt.startup.KubeJsAssetValidationHelper;
@@ -407,6 +408,17 @@ public final class AtmMemOptServerCommands {
                 DataMapPreparseHelper.getConditionFallbacks(),
                 DataMapPreparseHelper.getAbortedSessions(),
                 DataMapPreparseHelper.getWorkerTasks()
+        )).withStyle(ChatFormatting.GREEN));
+
+        sendAndLog(source, logBuf, Component.literal(String.format(
+                "M47 (Advancement apply-window predecode, default ON): %s | sessions=%d, predecoded=%d, replayed=%d, fallback=%d, conditionFallbacks=%d, abortedSessions=%d",
+                formatModuleState("M47", AtmMemOptConfig.ENABLE_ADVANCEMENT_PREDECODE.get()),
+                AdvancementPredecodeSession.getTotalSessions(),
+                AdvancementPredecodeSession.getTotalPredecoded(),
+                AdvancementPredecodeSession.getTotalReplayed(),
+                AdvancementPredecodeSession.getTotalFallbacks(),
+                AdvancementPredecodeSession.getTotalConditionFallbacks(),
+                AdvancementPredecodeSession.getTotalAbortedSessions()
         )).withStyle(ChatFormatting.GREEN));
 
         sendAndLog(source, logBuf, Component.literal(String.format(
