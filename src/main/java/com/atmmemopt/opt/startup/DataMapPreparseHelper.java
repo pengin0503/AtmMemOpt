@@ -7,13 +7,8 @@ import com.google.gson.JsonObject;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.Callable;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Future;
 import java.util.concurrent.atomic.LongAdder;
 
 /**
@@ -106,21 +101,8 @@ public final class DataMapPreparseHelper {
      * identity tokens (the shared {@code PackResources} instance in production); the
      * sequential replay checks these before trusting {@code parsed}.
      */
-    public static final class UnitSpec {
-        public final Object registryKey;
-        public final Object attachmentType;
-        public final List<?> identityKeys;
-        public final int start;
-        public final int count;
-
-        public UnitSpec(Object registryKey, Object attachmentType, List<?> identityKeys,
-                        int start, int count) {
-            this.registryKey = registryKey;
-            this.attachmentType = attachmentType;
-            this.identityKeys = identityKeys;
-            this.start = start;
-            this.count = count;
-        }
+    public record UnitSpec(Object registryKey, Object attachmentType, List<?> identityKeys,
+                           int start, int count) {
     }
 
     /** Ordered outcomes plus a sticky interruption marker. */
@@ -190,124 +172,19 @@ public final class DataMapPreparseHelper {
      * {@code catch (Exception)} boundary.
      */
     public static <T> Batch<T> parseAll(List<Input<T>> inputs, boolean parallel) {
-        if (inputs == null || inputs.isEmpty()) {
-            return new Batch<>(new ArrayList<>(), false);
-        }
-        List<Outcome<T>> outcomes = new ArrayList<>(inputs.size());
-        if (!parallel) {
-            for (Input<T> input : inputs) {
-                outcomes.add(runSequentially(input));
-            }
-            return new Batch<>(outcomes, false);
-        }
-
-        int n = inputs.size();
-        int step = CHUNK_SIZE;
-        int chunkCount = (n + step - 1) / step;
-        ExecutorService pool = AtmMemOptWorkers.getPool();
-        List<Future<Outcome<T>[]>> futures = new ArrayList<>(Collections.nCopies(chunkCount, null));
-        boolean interrupted = false;
-        for (int c = 0; c < chunkCount; c++) {
-            int start = c * step;
-            int end = Math.min(n, start + step);
-            try {
-                WORKER_TASKS.increment();
-                futures.set(c, pool.submit(() -> {
-                    @SuppressWarnings("unchecked")
-                    Outcome<T>[] slots = new Outcome[end - start];
-                    for (int k = 0; k < slots.length; k++) {
-                        if (Thread.currentThread().isInterrupted()) {
-                            // Fill the rest at once and stop: every remaining slot
-                            // fails identically, so iterating further only re-checks
-                            // a flag that will stay set.
-                            for (int j = k; j < slots.length; j++) {
-                                slots[j] = Outcome.fail(
-                                        new InterruptedException("DataMap preparse worker interrupted"), true);
-                            }
-                            break;
-                        }
-                        Input<T> input = inputs.get(start + k);
-                        try {
-                            slots[k] = Outcome.ok(input.parser.call(), true);
-                        } catch (Throwable t) {
-                            slots[k] = Outcome.fail(t, true);
-                        }
-                    }
-                    return slots;
-                }));
-            } catch (RuntimeException rejected) {
-                // Pool rejected the chunk (shutdown race): leave the rest sequential/vanilla.
-                futures.set(c, null);
-            }
-        }
-
-        for (int c = 0; c < chunkCount; c++) {
-            int start = c * step;
-            int end = Math.min(n, start + step);
-            Future<Outcome<T>[]> future = futures.get(c);
-            if (future == null) {
-                for (int i = start; i < end; i++) {
-                    outcomes.add(runSequentially(inputs.get(i)));
-                }
-                continue;
-            }
-            try {
-                Outcome<T>[] slots = future.get();
-                if (slots == null || slots.length != (end - start)) {
-                    IllegalStateException malformed = new IllegalStateException(
-                            "Malformed DataMap preparse chunk outcome");
-                    for (int i = start; i < end; i++) {
-                        outcomes.add(Outcome.fail(malformed, true));
-                    }
-                } else {
-                    for (Outcome<T> slot : slots) {
-                        if (slot != null && slot.error == null && slot.parallelAttempted) {
-                            PREPARSED_FILES.increment();
-                        }
-                        outcomes.add(slot != null ? slot
-                                : Outcome.fail(new IllegalStateException("Null DataMap preparse outcome"), true));
-                    }
-                }
-            } catch (InterruptedException ie) {
-                interrupted = true;
-                // The caller aborts the pre-parse session entirely. Cancel every chunk future
-                // that has not completed yet so a queued chunk can never start. Running chunks
-                // are not interrupted (cancel(false)), because a parser may still be finishing
-                // and the caller must be able to run its vanilla sequential fallback cleanly.
-                for (Future<Outcome<T>[]> pending : futures) {
-                    if (pending != null && !pending.isDone()) {
-                        pending.cancel(false);
-                    }
-                }
-                // Fill every remaining input, not just this chunk, so the
-                // outcomes.size() == inputs.size() invariant holds even on abort.
-                for (int i = start; i < n; i++) {
-                    outcomes.add(Outcome.fail(ie, true));
-                }
-                // Leave the interrupt flag clear until the caller's vanilla path has finished,
-                // then the caller restores it (see DataMapLoaderMixin).
-                Thread.interrupted();
-                break;
-            } catch (ExecutionException ee) {
-                Throwable cause = ee.getCause() != null ? ee.getCause() : ee;
-                for (int i = start; i < end; i++) {
-                    outcomes.add(Outcome.fail(cause, true));
-                }
-            } catch (RuntimeException cancelled) {
-                for (int i = start; i < end; i++) {
-                    outcomes.add(Outcome.fail(cancelled, true));
-                }
-            }
-        }
-        return new Batch<>(outcomes, interrupted);
-    }
-
-    private static <T> Outcome<T> runSequentially(Input<T> input) {
-        try {
-            return Outcome.ok(input.parser.call(), false);
-        } catch (Throwable t) {
-            return Outcome.fail(t, false);
-        }
+        return ChunkedPreparseExecutor.execute(
+                inputs,
+                parallel,
+                CHUNK_SIZE,
+                "DataMap preparse",
+                "Malformed DataMap preparse chunk outcome",
+                false,
+                input -> input.parser,
+                WORKER_TASKS::increment,
+                PREPARSED_FILES::increment,
+                Outcome::new,
+                Batch::new
+        );
     }
 
     public static void recordSessionStarted() {

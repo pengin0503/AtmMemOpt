@@ -8,6 +8,7 @@ import com.atmmemopt.opt.startup.RecipePredecodeSession;
 import com.google.common.collect.Multimap;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParseException;
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mojang.serialization.Codec;
@@ -140,18 +141,29 @@ public abstract class RecipeManagerMixin {
         return (DataResult<T>) DataResult.success(attempt.value);
     }
 
-    @Inject(method = APPLY_METHOD, at = @At("RETURN"), require = 0)
-    private void atmmemopt$finishPredecodeApply(
+    @WrapMethod(method = APPLY_METHOD, require = 0)
+    private void atmmemopt$ensurePredecodeCleanup(
             Map<ResourceLocation, JsonElement> object,
             ResourceManager resourceManager,
             ProfilerFiller profiler,
-            CallbackInfo ci
+            Operation<Void> original
     ) {
+        boolean completedNormally = false;
+        try {
+            original.call(object, resourceManager, profiler);
+            completedNormally = true;
+        } finally {
+            atmmemopt$finishPredecodeApply(completedNormally);
+        }
+    }
+
+    @Unique
+    private void atmmemopt$finishPredecodeApply(boolean completedNormally) {
         RecipePredecodeSession<Optional<WithConditions<Recipe<?>>>> session = ATMMEMOPT$ACTIVE_PREDECODE.get();
-        if (session == null) {
+        ATMMEMOPT$ACTIVE_PREDECODE.remove();
+        if (session == null || !completedNormally) {
             return;
         }
-        ATMMEMOPT$ACTIVE_PREDECODE.remove();
 
         Map<ResourceLocation, RecipeHolder<?>> finalByName = this.byName;
         List<String> loadedIds = new ArrayList<>(finalByName != null ? finalByName.size() : 0);

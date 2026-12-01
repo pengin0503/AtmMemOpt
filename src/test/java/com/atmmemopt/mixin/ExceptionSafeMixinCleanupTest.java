@@ -1,8 +1,11 @@
 package com.atmmemopt.mixin;
 
 import com.atmmemopt.mixin.datamap.DataMapLoaderMixin;
+import com.atmmemopt.mixin.recipe.RecipeManagerMixin;
 import com.atmmemopt.mixin.startup.AdvancementPredecodeMixin;
 import com.atmmemopt.mixin.tags.TagLoaderLoadPreparseMixin;
+import com.atmmemopt.opt.startup.RecipeParallelDecodeHelper;
+import com.atmmemopt.opt.startup.RecipePredecodeSession;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.util.profiling.ProfilerFiller;
@@ -122,6 +125,44 @@ class ExceptionSafeMixinCleanupTest {
             Thread.interrupted();
             activeSession.remove();
             restoreInterrupt.remove();
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void m32RecipeManagerCleansThreadLocalAndPreservesInterruptOnException() throws Exception {
+        ThreadLocal<Object> activeSession = threadLocalField(RecipeManagerMixin.class, "ATMMEMOPT$ACTIVE_PREDECODE");
+
+        RecipeManagerMixin mixin = new RecipeManagerMixin() {};
+        Method wrapper = RecipeManagerMixin.class.getDeclaredMethod(
+                "atmmemopt$ensurePredecodeCleanup", Map.class, ResourceManager.class, ProfilerFiller.class, Operation.class);
+        wrapper.setAccessible(true);
+
+        RecipePredecodeSession<Object> dummySession = new RecipePredecodeSession<>(
+                new Object[0],
+                new RecipeParallelDecodeHelper.Attempt[0],
+                "0000",
+                false,
+                0,
+                0
+        );
+
+        Thread.interrupted();
+        try {
+            Operation<Void> throwingOp = args -> {
+                activeSession.set(dummySession);
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("simulated RecipeManager.apply failure");
+            };
+
+            InvocationTargetException thrown = assertThrows(InvocationTargetException.class,
+                    () -> wrapper.invoke(mixin, Map.of(), null, null, throwingOp));
+            assertInstanceOf(IllegalStateException.class, thrown.getCause());
+            assertNull(activeSession.get(), "M32/M35 active session ThreadLocal must be empty after exception");
+            assertTrue(Thread.interrupted(), "M32/M35 caller interrupt flag must remain set on exception");
+        } finally {
+            Thread.interrupted();
+            activeSession.remove();
         }
     }
 

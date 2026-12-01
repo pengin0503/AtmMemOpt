@@ -67,13 +67,26 @@ public final class StartupLogSpamFilter extends AbstractFilter {
         if (!isConfigEnabled()) {
             return false;
         }
-        Configuration configuration = null;
-        LoggerContext context = null;
+        LoggerContext context;
+        Configuration configuration;
         try {
             context = LoggerContext.getContext(false);
             configuration = context.getConfiguration();
-            List<LoggerConfig> attached = new ArrayList<>();
-            List<String> created = new ArrayList<>();
+        } catch (Throwable t) {
+            LOGGER.warn("[AtmMemOpt] M38b: Could not install log-spam filter; leaving logs untouched.", t);
+            return false;
+        }
+        return installInto(context, configuration);
+    }
+
+    /** Package-private seam for testing install and mid-loop rollback against a controlled Configuration. */
+    static synchronized boolean installInto(LoggerContext context, Configuration configuration) {
+        if (installed) {
+            return true;
+        }
+        List<LoggerConfig> attached = new ArrayList<>();
+        List<String> created = new ArrayList<>();
+        try {
             for (String name : TARGET_LOGGERS) {
                 LoggerConfig current = configuration.getLoggerConfig(name);
                 LoggerConfig target;
@@ -103,13 +116,15 @@ public final class StartupLogSpamFilter extends AbstractFilter {
             ATTACHED.addAll(attached);
             CREATED_LOGGERS.clear();
             CREATED_LOGGERS.addAll(created);
-            context.updateLoggers();
+            if (context != null) {
+                context.updateLoggers();
+            }
             installed = true;
             LOGGER.info("[AtmMemOpt] M38b: Installed targeted startup/reload log-spam filter on {} logger configs.",
                     attached.size());
             return true;
         } catch (Throwable t) {
-            for (LoggerConfig target : ATTACHED) {
+            for (LoggerConfig target : attached) {
                 try {
                     target.removeFilter(INSTANCE);
                 } catch (Throwable ignored) {
@@ -117,7 +132,7 @@ public final class StartupLogSpamFilter extends AbstractFilter {
                 }
             }
             if (configuration != null) {
-                for (String name : CREATED_LOGGERS) {
+                for (String name : created) {
                     try {
                         configuration.removeLogger(name);
                     } catch (Throwable ignored) {

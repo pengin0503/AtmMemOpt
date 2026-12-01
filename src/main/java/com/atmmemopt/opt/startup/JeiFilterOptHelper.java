@@ -279,10 +279,6 @@ public final class JeiFilterOptHelper {
         return LAST_BUILD_MS.get();
     }
 
-    public static long getBuildCount() {
-        return BUILD_COUNT.get();
-    }
-
     public static long getLazyTooltipBuilds() {
         return LAZY_TOOLTIP_BUILDS.get();
     }

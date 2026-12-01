@@ -445,13 +445,13 @@ class CacheTrimLifecycleTest {
     }
 
     @SuppressWarnings("unchecked")
-    private static Map<Object, Object> rawMap(Class<?> owner, String fieldName) throws Exception {
+    static Map<Object, Object> rawMap(Class<?> owner, String fieldName) throws Exception {
         Field field = owner.getDeclaredField(fieldName);
         field.setAccessible(true);
         return (Map<Object, Object>) field.get(null);
     }
 
-    private static void setTrimEnabled(Class<?> owner, boolean enabled) throws Exception {
+    static void setTrimEnabled(Class<?> owner, boolean enabled) throws Exception {
         Field field = owner.getDeclaredField("trimEnabled");
         field.setAccessible(true);
         field.setBoolean(null, enabled);
@@ -462,7 +462,7 @@ class CacheTrimLifecycleTest {
      * identity key without needing a live Item registry.
      */
     @SuppressWarnings("unchecked")
-    private static Holder<Item> newIdentityHolder() {
+    static Holder<Item> newIdentityHolder() {
         return (Holder<Item>) (Holder<?>) Holder.direct(new Object());
     }
 }

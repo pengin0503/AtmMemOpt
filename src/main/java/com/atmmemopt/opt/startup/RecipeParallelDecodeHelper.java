@@ -447,10 +447,6 @@ public final class RecipeParallelDecodeHelper {
         return LEARNED_BLOCKLIST.size();
     }
 
-    public static long getTotalFallbackRetries() {
-        return TOTAL_FALLBACK_RETRIES.get();
-    }
-
     /** Worker-produced empty results seen in the last decodeAll call. */
     public static long getLastWorkerEmpties() {
         return LAST_WORKER_EMPTIES.get();

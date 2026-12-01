@@ -334,10 +334,10 @@ public abstract class DataMapLoaderMixin {
 
         DataMapPreparseSession session = new DataMapPreparseSession();
         for (DataMapPreparseHelper.UnitSpec spec : specs) {
-            List<Object> parsed = new ArrayList<>(spec.count);
+            List<Object> parsed = new ArrayList<>(spec.count());
             int cleanCount = 0;
-            for (int i = 0; i < spec.count; i++) {
-                DataMapPreparseHelper.Outcome<Object> outcome = batch.outcomes.get(spec.start + i);
+            for (int i = 0; i < spec.count(); i++) {
+                DataMapPreparseHelper.Outcome<Object> outcome = batch.outcomes.get(spec.start() + i);
                 if (outcome == null || outcome.error != null || outcome.value == null) {
                     if (outcome != null && outcome.error instanceof Error) {
                         // Fail closed on any worker Error: abort the entire pre-parse session
@@ -359,7 +359,7 @@ public abstract class DataMapLoaderMixin {
                 cleanCount++;
             }
             if (cleanCount > 0) {
-                session.register(spec.registryKey, spec.attachmentType, spec.identityKeys, parsed);
+                session.register(spec.registryKey(), spec.attachmentType(), spec.identityKeys(), parsed);
             }
             // Units with zero clean files are not registered; the readData HEAD hook counts
             // them as a full fallback once when the stock sequential method body runs.

@@ -496,10 +496,6 @@ public final class DataComponentPatchOptHelper {
         return getMaxEntries();
     }
 
-    public static int getCachedMaxKeyPayloadBytes() {
-        return getMaxKeyPayloadBytes();
-    }
-
     private static final class KeyedPatchRef extends WeakReference<DataComponentPatch> {
         final Object key;
         final int estimatedBytes;

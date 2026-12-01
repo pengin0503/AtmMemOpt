@@ -70,10 +70,6 @@ public final class ParallelJsonReloadHelper {
         return enabled;
     }
 
-    public static int getMinFiles() {
-        return minFiles;
-    }
-
     public static int workerCount() {
         return AtmMemOptWorkers.workerCount();
     }

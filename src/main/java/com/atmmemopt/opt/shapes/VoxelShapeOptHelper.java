@@ -680,13 +680,6 @@ public final class VoxelShapeOptHelper {
         return getMaxDiscreteEntries();
     }
 
-    public static int getCachedCoordListMaxLength() {
-        if (!configLoaded && AtmMemOptConfig.isSpecLoaded()) {
-            refreshConfig();
-        }
-        return cachedCoordListMaxLength;
-    }
-
     private static final class KeyedDiscreteRef extends ProbeSlotCache.Entry<BitSetDiscreteVoxelShape> {
         final DiscreteKey key;
 

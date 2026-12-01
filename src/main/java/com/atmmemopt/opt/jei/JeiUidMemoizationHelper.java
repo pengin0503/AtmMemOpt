@@ -245,10 +245,6 @@ public final class JeiUidMemoizationHelper {
         return tracker == null ? 0 : tracker.size();
     }
 
-    public static boolean isActive() {
-        return active;
-    }
-
     public static long getEpoch() {
         return epoch;
     }
@@ -259,18 +255,6 @@ public final class JeiUidMemoizationHelper {
 
     public static long getMisses() {
         return MISSES.sum();
-    }
-
-    public static long getLastHits() {
-        return lastHits;
-    }
-
-    public static long getLastMisses() {
-        return lastMisses;
-    }
-
-    public static long getLastComputations() {
-        return lastComputations;
     }
 
     public static long getUidComputations() {

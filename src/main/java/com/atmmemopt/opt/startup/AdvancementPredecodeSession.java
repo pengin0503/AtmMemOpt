@@ -52,7 +52,7 @@ public final class AdvancementPredecodeSession {
     static final int MIN_ENTRIES = 64;
 
     /** Depth cap for recursive {@code neoforge:conditions} scanning; exceeding it fails closed. */
-    private static final int MAX_CONDITION_SCAN_DEPTH = 64;
+    static final int MAX_CONDITION_SCAN_DEPTH = 64;
 
     // Cumulative diagnostic counters for /atmmemopt status.
     private static final AtomicLong TOTAL_SESSIONS = new AtomicLong();
@@ -69,15 +69,7 @@ public final class AdvancementPredecodeSession {
     }
 
     /** One entry's decode outcome. Exactly one of {@link #value}/{@link #error} is meaningful. */
-    public static final class Outcome {
-        public final Optional<Advancement> value;
-        public final Throwable error;
-
-        private Outcome(Optional<Advancement> value, Throwable error) {
-            this.value = value;
-            this.error = error;
-        }
-
+    public record Outcome(Optional<Advancement> value, Throwable error) {
         static Outcome ok(Optional<Advancement> value) {
             return new Outcome(value, null);
         }
@@ -265,9 +257,9 @@ public final class AdvancementPredecodeSession {
                         recordAbortedSession();
                         return Build.NONE;
                     }
-                    if (outcome.error != null) {
-                        if (outcome.error instanceof InterruptedException
-                                || outcome.error instanceof Error) {
+                    if (outcome.error() != null) {
+                        if (outcome.error() instanceof InterruptedException
+                                || outcome.error() instanceof Error) {
                             // An interrupted worker or JVM-level Error means partial/uncertain
                             // outcomes; fail closed immediately instead of waiting on remaining chunks.
                             cancelNotDone(futures);
@@ -281,7 +273,7 @@ public final class AdvancementPredecodeSession {
                         // vanilla error/skip behavior for genuinely broken advancements.
                         continue;
                     }
-                    if (outcome.value == null || outcome.value.isEmpty()) {
+                    if (outcome.value() == null || outcome.value().isEmpty()) {
                         // Empty worker outcomes are NOT stored in outcomes so they are re-verified
                         // sequentially on the calling thread.
                         continue;
@@ -379,7 +371,7 @@ public final class AdvancementPredecodeSession {
      * the replay contract is directly testable.
      */
     public static Optional<Advancement> valueOrRethrow(Outcome outcome) {
-        Throwable error = outcome.error;
+        Throwable error = outcome.error();
         if (error != null) {
             if (error instanceof RuntimeException runtime) {
                 throw runtime;
@@ -389,7 +381,7 @@ public final class AdvancementPredecodeSession {
             }
             throw new RuntimeException(error);
         }
-        return outcome.value;
+        return outcome.value();
     }
 
     public void recordHookCall() {

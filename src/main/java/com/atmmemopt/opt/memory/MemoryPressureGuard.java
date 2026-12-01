@@ -134,10 +134,6 @@ public final class MemoryPressureGuard {
         LAST_PURGE_NANOS.set(0L);
     }
 
-    public static int getThresholdPercent() {
-        return thresholdPercent;
-    }
-
     public static long getAutoPurges() {
         return AUTO_PURGES.sum();
     }
