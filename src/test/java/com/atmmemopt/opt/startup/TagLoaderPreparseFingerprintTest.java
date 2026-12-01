@@ -84,6 +84,18 @@ class TagLoaderPreparseFingerprintTest {
     }
 
     @Test
+    void nullInputsAreHandledDefensively() {
+        assertEquals("[null]", TagLoaderPreparseFingerprint.holderName(null),
+                "a null holder in a tag must not break the diagnostic fingerprint");
+        TagLoaderPreparseFingerprint.Summary empty =
+                TagLoaderPreparseFingerprint.compute(null);
+        assertEquals(0, empty.registries);
+        assertEquals(0, empty.tags);
+        assertEquals(0, empty.entries);
+        assertTrue(empty.lines.isEmpty());
+    }
+
+    @Test
     void fingerprintListenerIsDiagnosticOnlyAndDefaultOff() throws Exception {
         Field enabled = TagLoaderPreparseFingerprint.class.getDeclaredField("enabled");
         enabled.setAccessible(true);

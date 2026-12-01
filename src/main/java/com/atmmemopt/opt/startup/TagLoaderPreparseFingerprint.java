@@ -85,6 +85,9 @@ public final class TagLoaderPreparseFingerprint {
 
     /** Pure diagnostic core; package-visible so tests can exercise it without the event bus. */
     static Summary compute(RegistryAccess registryAccess) {
+        if (registryAccess == null) {
+            return new Summary(List.of(), 0, 0, 0);
+        }
         List<ResourceKey<? extends Registry<?>>> registryKeys = registryAccess.listRegistries()
                 .sorted(Comparator.comparing(key -> key.location().toString()))
                 .toList();
@@ -140,6 +143,9 @@ public final class TagLoaderPreparseFingerprint {
     }
 
     static String holderName(Holder<?> holder) {
+        if (holder == null) {
+            return "[null]";
+        }
         return holder.unwrapKey().map(key -> key.location().toString()).orElse("[unregistered]");
     }
 
