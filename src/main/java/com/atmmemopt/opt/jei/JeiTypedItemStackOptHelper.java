@@ -262,7 +262,7 @@ public final class JeiTypedItemStackOptHelper {
         endRegistration();
         trimClearedEntries();
         long windowId = REGISTRATION_WINDOW_ID.get();
-        if (LAST_SHRUNK_WINDOW_ID.getAndSet(windowId) != windowId) {
+        if (windowId > 0 && LAST_SHRUNK_WINDOW_ID.getAndSet(windowId) != windowId) {
             shrinkColdEntries();
         }
     }
