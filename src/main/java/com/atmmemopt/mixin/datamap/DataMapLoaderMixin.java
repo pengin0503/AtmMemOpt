@@ -34,7 +34,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Module 46 (default OFF): non-cancelling pre-parse of {@link DataMapLoader}'s prepare phase.
+ * Module 46 (default ON): non-cancelling pre-parse of {@link DataMapLoader}'s prepare phase.
  *
  * <p>The vanilla sequential {@code load(ResourceManager, ProfilerFiller)} body still runs and
  * remains the only code that builds/retains the per-registry {@code LoadResult} maps. This
@@ -149,7 +149,9 @@ public abstract class DataMapLoaderMixin {
         // Resource wrappers are recreated by every listResourceStacks() call; the shared
         // PackResources instance plus stack order is the stable input identity.
         List<Object> identityKeys = atmmemopt$identityKeys(resources);
-        List<?> cached = session.findReplay(registryKey, attachmentType, identityKeys);
+        List<?> cached = identityKeys != null
+                ? session.findReplay(registryKey, attachmentType, identityKeys)
+                : null;
         if (cached != null) {
             session.recordReplay(cached.size());
             DataMapPreparseHelper.recordReplayedFiles(cached.size());
@@ -219,6 +221,10 @@ public abstract class DataMapLoaderMixin {
                         // Let the stock sequential readData produce the exact error/log.
                         continue;
                     }
+                    List<Object> identityKeys = atmmemopt$identityKeys(resources);
+                    if (identityKeys == null) {
+                        continue;
+                    }
                     int start = inputs.size();
                     for (Resource resource : resources) {
                         inputs.add(new DataMapPreparseHelper.Input<>(
@@ -226,7 +232,7 @@ public abstract class DataMapLoaderMixin {
                                 () -> atmmemopt$parseOne(codec, ops, resource)));
                     }
                     specs.add(new DataMapPreparseHelper.UnitSpec(
-                            registryKey, attachment, atmmemopt$identityKeys(resources),
+                            registryKey, attachment, identityKeys,
                             start, resources.size()));
                 }
             } catch (RuntimeException locateFailure) {
@@ -264,10 +270,18 @@ public abstract class DataMapLoaderMixin {
             boolean ok = true;
             for (int i = 0; i < spec.count; i++) {
                 DataMapPreparseHelper.Outcome<Object> outcome = batch.outcomes.get(spec.start + i);
-                if (outcome == null || outcome.error != null) {
-                    if (outcome != null && outcome.error instanceof Error error) {
-                        // Vanilla readData catches Exception, not Error: propagate it exactly.
-                        throw error;
+                if (outcome == null || outcome.error != null || outcome.value == null) {
+                    if (outcome != null && outcome.error instanceof Error) {
+                        // Fail closed on any worker Error: abort the entire pre-parse session
+                        // so vanilla sequential load runs from scratch and either succeeds
+                        // (if the Error was worker-only) or propagates the exact Error in
+                        // vanilla order.
+                        DataMapPreparseHelper.recordSessionAborted();
+                        return null;
+                    }
+                    if (outcome != null
+                            && outcome.error instanceof DataMapPreparseHelper.ConditionFallbackException) {
+                        DataMapPreparseHelper.recordConditionFallback();
                     }
                     ok = false;
                     break;
@@ -290,6 +304,11 @@ public abstract class DataMapLoaderMixin {
             Codec<?> codec, RegistryOps<JsonElement> ops, Resource resource) throws Exception {
         try (Reader reader = resource.openAsReader()) {
             JsonElement json = JsonParser.parseReader(reader);
+            if (DataMapPreparseHelper.containsConditionsKey(json)) {
+                // Fail closed: condition-bearing files are never decoded on workers; the
+                // entire containing unit falls back to vanilla sequential readData.
+                throw DataMapPreparseHelper.ConditionFallbackException.INSTANCE;
+            }
             return codec.decode(ops, json).getOrThrow().getFirst();
         }
     }
@@ -299,6 +318,9 @@ public abstract class DataMapLoaderMixin {
     private static List<Object> atmmemopt$identityKeys(List<Resource> resources) {
         List<Object> keys = new ArrayList<>(resources.size());
         for (Resource resource : resources) {
+            if (resource == null) {
+                return null;
+            }
             keys.add(resource.source());
         }
         return keys;

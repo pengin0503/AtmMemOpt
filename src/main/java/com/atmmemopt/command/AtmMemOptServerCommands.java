@@ -398,12 +398,13 @@ public final class AtmMemOptServerCommands {
         )).withStyle(ChatFormatting.GREEN));
 
         sendAndLog(source, logBuf, Component.literal(String.format(
-                "M46 (DataMap prepare-only preparse, default OFF): %s | sessions=%d, preparsed=%d, replayed=%d, fallback=%d, abortedSessions=%d, workerTasks=%d",
+                "M46 (DataMap prepare-only preparse, default ON): %s | sessions=%d, preparsed=%d, replayed=%d, fallback=%d, conditionFallbacks=%d, abortedSessions=%d, workerTasks=%d",
                 formatModuleState("M46", AtmMemOptConfig.ENABLE_DATA_MAP_PREPARSE.get()),
                 DataMapPreparseHelper.getSessions(),
                 DataMapPreparseHelper.getPreparsedFiles(),
                 DataMapPreparseHelper.getReplayedFiles(),
                 DataMapPreparseHelper.getFallbackFiles(),
+                DataMapPreparseHelper.getConditionFallbacks(),
                 DataMapPreparseHelper.getAbortedSessions(),
                 DataMapPreparseHelper.getWorkerTasks()
         )).withStyle(ChatFormatting.GREEN));

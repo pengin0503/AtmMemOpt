@@ -98,9 +98,9 @@ class AtmMemOptConfigDefaultsTest {
     }
 
     @Test
-    void dataMapPreparseDefaultOff() {
-        assertFalse(AtmMemOptConfig.ENABLE_DATA_MAP_PREPARSE.getDefault(),
-                "M46 is experimental and must stay default-OFF until an ON/OFF parity run passes");
+    void dataMapPreparseDefaultOn() {
+        assertTrue(AtmMemOptConfig.ENABLE_DATA_MAP_PREPARSE.getDefault(),
+                "M46 is hardened fail-closed (Wave 24) and defaults ON");
     }
 
     @Test
