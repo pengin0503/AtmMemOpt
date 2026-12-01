@@ -6,6 +6,7 @@ import net.minecraft.resources.ResourceLocation;
 import java.lang.ref.Reference;
 import java.lang.ref.ReferenceQueue;
 import java.lang.ref.WeakReference;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.LongAdder;
 
@@ -27,6 +28,8 @@ public final class ResourceLocationOptHelper {
     private static final LongAdder INSTANCE_CAP_REJECTIONS = new LongAdder();
     private static final LongAdder INSTANCE_EVICTIONS = new LongAdder();
     private static final LongAdder NAMESPACE_EVICTIONS = new LongAdder();
+    private static final LongAdder TRIM_RUNS = new LongAdder();
+    private static final LongAdder TRIM_PURGED = new LongAdder();
 
     /** Reusable lookup key so cache hits do not allocate a key per call. */
     private static final ThreadLocal<LookupKey> LOOKUP_KEY = ThreadLocal.withInitial(LookupKey::new);
@@ -35,6 +38,10 @@ public final class ResourceLocationOptHelper {
     private static volatile int cachedMaxNamespaceEntries = 4096;
     private static volatile boolean configLoaded = false;
     private static volatile boolean conservativeCache = false;
+    /** Runtime mirror of enableResourceLocationOpt; trim is a no-op while the module is off. */
+    private static volatile boolean trimEnabled = true;
+    private static volatile int lastTrimBefore = 0;
+    private static volatile int lastTrimAfter = 0;
 
     static {
         NAMESPACE_CACHE.put(ResourceLocation.DEFAULT_NAMESPACE, ResourceLocation.DEFAULT_NAMESPACE);
@@ -49,6 +56,8 @@ public final class ResourceLocationOptHelper {
             return;
         }
         try {
+            trimEnabled = AtmMemOptConfig.ENABLE_RAM_OPTIMIZATIONS.get()
+                    && AtmMemOptConfig.ENABLE_RESOURCE_LOCATION_OPT.get();
             conservativeCache = AtmMemOptConfig.RESOURCE_LOCATION_CONSERVATIVE_CACHE.get();
             int configured = AtmMemOptConfig.RESOURCE_LOCATION_MAX_CACHE_ENTRIES.get();
             // Conservative mode halves the effective instance-cache cap on every refresh.
@@ -183,12 +192,74 @@ public final class ResourceLocationOptHelper {
         return removed;
     }
 
-    private static void drainQueue() {
+    /**
+     * Dead-reference-only trim, intended for existing reload/startup completion hooks
+     * (client resource-reload listener and TagsUpdatedEvent).
+     *
+     * <p>Only entries whose {@link WeakReference#get() referent} is already null may be
+     * removed. A cleared ResourceLocation referent is provably unreachable, so dropping its
+     * weak node cannot change interning results for any live ResourceLocation; the namespace
+     * string cache is strong and is deliberately untouched. The bounded sweep also catches
+     * refs cleared by GC but not yet enqueued.
+     *
+     * @return number of cleared entries removed (0 when the module is disabled)
+     */
+    public static int trimClearedEntries() {
+        if (!trimEnabled) {
+            return 0;
+        }
+        int before = CACHE.size();
+        int purged = drainQueue();
+        purged += purgeClearedEntries();
+        int after = CACHE.size();
+        TRIM_RUNS.increment();
+        TRIM_PURGED.add(purged);
+        lastTrimBefore = before;
+        lastTrimAfter = after;
+        return purged;
+    }
+
+    /** Drains cleared refs from the queue and returns the number of cache entries removed. */
+    private static int drainQueue() {
+        int removed = 0;
         Reference<? extends ResourceLocation> ref;
         while ((ref = QUEUE.poll()) != null) {
             KeyedResLocRef keyed = (KeyedResLocRef) ref;
-            CACHE.remove(keyed, keyed);
+            if (removeResLocIfCurrent(keyed)) {
+                removed++;
+            }
         }
+        return removed;
+    }
+
+    /** Sweeps values whose referent is already cleared but which are not enqueued yet. */
+    private static int purgeClearedEntries() {
+        int purged = 0;
+        for (Map.Entry<LocKey, KeyedResLocRef> entry : CACHE.entrySet()) {
+            KeyedResLocRef value = entry.getValue();
+            if (value.get() == null && removeResLocIfCurrent(value)) {
+                purged++;
+            }
+        }
+        return purged;
+    }
+
+    /**
+     * Removes the entry only while it still maps to this exact weak ref. Value equality is
+     * not enough here: KeyedResLocRef.equals() compares namespace/path, so a concurrent
+     * intern() may have installed a live replacement under an equal key. The identity check
+     * inside computeIfPresent keeps that live replacement.
+     */
+    private static boolean removeResLocIfCurrent(KeyedResLocRef ref) {
+        final boolean[] removed = {false};
+        CACHE.computeIfPresent(ref, (k, v) -> {
+            if (v == ref) {
+                removed[0] = true;
+                return null;
+            }
+            return v;
+        });
+        return removed[0];
     }
 
     public static long getNamespaceHits() {
@@ -226,6 +297,22 @@ public final class ResourceLocationOptHelper {
 
     public static long getNamespaceEvictions() {
         return NAMESPACE_EVICTIONS.sum();
+    }
+
+    public static long getTrimRuns() {
+        return TRIM_RUNS.sum();
+    }
+
+    public static long getTrimPurged() {
+        return TRIM_PURGED.sum();
+    }
+
+    public static int getLastTrimBefore() {
+        return lastTrimBefore;
+    }
+
+    public static int getLastTrimAfter() {
+        return lastTrimAfter;
     }
 
     /**
