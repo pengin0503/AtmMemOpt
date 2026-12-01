@@ -748,4 +748,138 @@ class AdvancementPredecodeParityTest {
         assertEquals(2, session.liveFallbacks(),
                 "both undecodable values fall back to live vanilla decode");
     }
+
+    @Test
+    void nestedConditionsKeyDetectedAndExcludedFromWorkers() throws Exception {
+        assertTrue(AdvancementPredecodeSession.containsConditionsKey(
+                JsonParser.parseString(conditionFalse())),
+                "top-level neoforge:conditions must be detected");
+        assertTrue(AdvancementPredecodeSession.containsConditionsKey(
+                JsonParser.parseString("{\"criteria\":{\"c\":{\"neoforge:conditions\":[{\"type\":\"neoforge:false\"}]}}}")),
+                "nested object neoforge:conditions must be detected");
+        assertTrue(AdvancementPredecodeSession.containsConditionsKey(
+                JsonParser.parseString("{\"list\":[1,{\"inner\":[{\"neoforge:conditions\":[]}]}]}")),
+                "nested array neoforge:conditions must be detected");
+        assertFalse(AdvancementPredecodeSession.containsConditionsKey(
+                JsonParser.parseString(flat("plain"))),
+                "plain advancement JSON must not be flagged as condition-bearing");
+        assertFalse(AdvancementPredecodeSession.containsConditionsKey(JsonNull.INSTANCE));
+        assertFalse(AdvancementPredecodeSession.containsConditionsKey(null));
+
+        AdvancementPredecodeSession.resetStatsForTesting();
+        Map<ResourceLocation, JsonElement> input = newInput();
+        for (int i = 0; i < 64; i++) {
+            put(input, "test:plain_" + i, flat("p" + i));
+        }
+        JsonElement nestedCond = JsonParser.parseString(
+                "{\"criteria\":{\"done\":{\"trigger\":\"minecraft:impossible\"}},"
+                        + "\"extra\":{\"nested\":[{\"neoforge:conditions\":[{\"type\":\"neoforge:false\"}]}]}}");
+        ResourceLocation nestedId = ResourceLocation.parse("test:nested_cond");
+        input.put(nestedId, nestedCond);
+
+        AtomicBoolean workerSawNested = new AtomicBoolean(false);
+        AdvancementPredecodeSession.Build build = AdvancementPredecodeSession.build(
+                input, true, json -> {
+                    if (json == nestedCond) {
+                        workerSawNested.set(true);
+                    }
+                    return ICondition.getWithWithConditionsCodec(
+                            Advancement.CONDITIONAL_CODEC, ops(), json);
+                });
+        assertNotNull(build.session);
+        assertFalse(workerSawNested.get(),
+                "nested neoforge:conditions entry must never be submitted to a worker");
+        assertNull(build.session.lookup(nestedCond),
+                "nested neoforge:conditions entry must fall back to live vanilla decode");
+        assertEquals(1, build.session.conditionBearingCount());
+        assertEquals(1L, AdvancementPredecodeSession.getTotalConditionFallbacks());
+
+        ServerAdvancementManager off = vanillaApply(input);
+        ReplayResult on = replay(input, build.session, ops());
+        assertEquals(loadedIds(off), new ArrayList<>(on.holders.keySet()),
+                "nested condition-bearing entry must match vanilla exactly");
+    }
+
+    @Test
+    void emptyAndNullInputsBuildNoSessionAndSubmitNoWorkers() {
+        AtomicInteger calls = new AtomicInteger();
+        AdvancementPredecodeSession.Build emptyBuild = AdvancementPredecodeSession.build(
+                Map.of(), true, json -> {
+                    calls.incrementAndGet();
+                    return Optional.empty();
+                });
+        assertNull(emptyBuild.session, "empty input must not build a session");
+        assertFalse(emptyBuild.restoreInterrupt);
+
+        AdvancementPredecodeSession.Build nullBuild = AdvancementPredecodeSession.build(
+                null, true, json -> {
+                    calls.incrementAndGet();
+                    return Optional.empty();
+                });
+        assertNull(nullBuild.session, "null input must not build a session");
+        assertFalse(nullBuild.restoreInterrupt);
+        assertEquals(0, calls.get(), "empty and null inputs must submit no worker tasks");
+    }
+
+    @Test
+    void twoConsecutiveReloadsCarryNoStaleStateAndMatchVanilla() throws Exception {
+        AdvancementPredecodeSession.resetStatsForTesting();
+
+        Map<ResourceLocation, JsonElement> reload1 = newInput();
+        for (int i = 0; i < 64; i++) {
+            put(reload1, "test:r1_" + i, flat("r1_" + i));
+        }
+        put(reload1, "test:r1_cond", conditionFalse());
+
+        ServerAdvancementManager off1 = vanillaApply(reload1);
+        AdvancementPredecodeSession session1 =
+                AdvancementPredecodeSession.build(reload1, ops(), true).session;
+        assertNotNull(session1);
+        ReplayResult on1 = replay(reload1, session1, ops());
+        assertEquals(loadedIds(off1), new ArrayList<>(on1.holders.keySet()),
+                "reload 1 ON must match reload 1 OFF");
+        assertTreeParity(off1.tree(), on1.tree);
+
+        Map<ResourceLocation, JsonElement> reload2 = newInput();
+        for (int i = 0; i < 66; i++) {
+            put(reload2, "test:r2_" + i, flat("r2_" + i));
+        }
+        ServerAdvancementManager off2 = vanillaApply(reload2);
+        AdvancementPredecodeSession session2 =
+                AdvancementPredecodeSession.build(reload2, ops(), true).session;
+        assertNotNull(session2);
+        // Session 2 must not contain any JsonElement from reload 1.
+        for (JsonElement r1Json : reload1.values()) {
+            assertNull(session2.lookup(r1Json),
+                    "reload 2 session must not leak outcomes from reload 1");
+        }
+        ReplayResult on2 = replay(reload2, session2, ops());
+        assertEquals(loadedIds(off2), new ArrayList<>(on2.holders.keySet()),
+                "reload 2 ON must match reload 2 OFF");
+        assertTreeParity(off2.tree(), on2.tree);
+
+        assertEquals(2L, AdvancementPredecodeSession.getTotalSessions());
+        assertEquals(64L + 66L, AdvancementPredecodeSession.getTotalPredecoded());
+        assertEquals(64L + 66L, AdvancementPredecodeSession.getTotalReplayed());
+        assertEquals(1L, AdvancementPredecodeSession.getTotalFallbacks());
+        assertEquals(1L, AdvancementPredecodeSession.getTotalConditionFallbacks());
+        assertEquals(0L, AdvancementPredecodeSession.getTotalAbortedSessions());
+    }
+
+    @Test
+    void abortedSessionsIncrementCumulativeCounter() {
+        AdvancementPredecodeSession.resetStatsForTesting();
+        Map<ResourceLocation, JsonElement> input = newInput();
+        for (int i = 0; i < 64; i++) {
+            put(input, "test:abort_" + i, flat("a" + i));
+        }
+        AdvancementPredecodeSession.Build build = AdvancementPredecodeSession.build(
+                input, true, json -> {
+                    throw new AssertionError("synthetic worker error for counter test");
+                });
+        assertNull(build.session);
+        assertEquals(1L, AdvancementPredecodeSession.getTotalAbortedSessions(),
+                "worker Error abort must increment abortedSessions counter");
+        assertEquals(0L, AdvancementPredecodeSession.getTotalSessions());
+    }
 }

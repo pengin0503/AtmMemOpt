@@ -343,7 +343,7 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
             boolean applied32 = AtmMemOptConfig.getEarlyBoolean("enableParallelRecipeDecode", true);
             boolean applied35 = AtmMemOptConfig.getEarlyBoolean("enableRecipeMemoization", true);
             boolean applied46 = AtmMemOptConfig.getEarlyBoolean("enableDataMapPreparse", true);
-            boolean applied47 = AtmMemOptConfig.getEarlyBoolean("enableAdvancementPredecode", false);
+            boolean applied47 = AtmMemOptConfig.getEarlyBoolean("enableAdvancementPredecode", true);
             return applied32 || applied35 || applied46 || applied47;
         }
 
@@ -366,13 +366,13 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
                     AtmMemOptConfig.getEarlyBoolean("enableDataMapPreparse", true));
         }
 
-        // Module 47 (World Load / Reload, default OFF): ServerAdvancementManager.apply
+        // Module 47 (World Load / Reload, default ON): ServerAdvancementManager.apply
         // condition-free pre-decode. Gating here means the flag-off path has no injected
         // advancement code at all and starts no worker threads. ServerAdvancementManager is a
         // vanilla class present on both physical sides; no mod gate.
         if (relative.equals("startup.AdvancementPredecodeMixin")) {
             return recordAndReturn("M47",
-                    AtmMemOptConfig.getEarlyBoolean("enableAdvancementPredecode", false));
+                    AtmMemOptConfig.getEarlyBoolean("enableAdvancementPredecode", true));
         }
 
         // Modules 28/33/34 (Client, JEI): shared registration-window lifecycle mixins.
