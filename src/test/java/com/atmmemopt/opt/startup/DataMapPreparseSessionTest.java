@@ -82,4 +82,47 @@ class DataMapPreparseSessionTest {
         assertEquals(List.of("one"), second,
                 "mutating a replayed list must not corrupt the cached unit");
     }
+
+    @Test
+    void partialUnitRegistersWithNullFallbackSlotsAndMatchesIdentity() {
+        DataMapPreparseSession session = new DataMapPreparseSession();
+        Object r0 = new Object();
+        Object r1 = new Object();
+        Object r2 = new Object();
+        List<Object> resources = List.of(r0, r1, r2);
+        List<Object> parsed = new ArrayList<>();
+        parsed.add("clean-0");
+        parsed.add(null);
+        parsed.add("clean-2");
+
+        assertTrue(session.register("reg", "att", resources, parsed));
+        assertNull(session.findReplay("reg", "att", resources),
+                "full-only findReplay must return null for partial units");
+
+        DataMapPreparseSession.ReplayPlan plan = session.findReplayPlan("reg", "att", resources);
+        assertTrue(plan != null && plan.isPartial());
+        assertEquals(3, plan.size());
+        assertEquals(2, plan.replayedCount());
+        assertEquals(1, plan.fallbackCount());
+        assertEquals("clean-0", plan.slot(0));
+        assertNull(plan.slot(1));
+        assertEquals("clean-2", plan.slot(2));
+
+        // Wrong order or different identity must still return null.
+        assertNull(session.findReplayPlan("reg", "att", List.of(r0, r2, r1)));
+        assertNull(session.findReplayPlan("reg", "att", List.of(r0, new Object(), r2)));
+    }
+
+    @Test
+    void allNullOrEmptyUnitIsNotRegistered() {
+        DataMapPreparseSession session = new DataMapPreparseSession();
+        List<Object> allNull = new ArrayList<>();
+        allNull.add(null);
+        allNull.add(null);
+        assertFalse(session.register("reg", "att", List.of(new Object(), new Object()), allNull),
+                "unit with zero clean files must not be registered");
+        assertFalse(session.register("reg", "att", List.of(), List.of()),
+                "empty unit must not be registered");
+        assertEquals(0, session.unitCount());
+    }
 }
