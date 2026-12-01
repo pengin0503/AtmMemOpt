@@ -1,6 +1,7 @@
 package com.atmmemopt.mixin.jei;
 
 import com.atmmemopt.opt.jei.JeiParallelAddRecipesHelper;
+import com.atmmemopt.opt.jei.JeiTypedItemStackOptHelper;
 import com.atmmemopt.opt.jei.JeiUidMemoizationHelper;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -38,5 +39,9 @@ public class JeiRegistrationWindowMixin {
     private void atmmemopt$closeRegistrationWindow() {
         JeiParallelAddRecipesHelper.endRegistration();
         JeiUidMemoizationHelper.endRegistration();
+        // M28: JEI's registration phase is the transient-allocation peak for
+        // NormalizedTypedItem(Stack) instances. Once registration is over, drop only the
+        // cache nodes whose weak referents are already cleared; live entries stay cached.
+        JeiTypedItemStackOptHelper.trimClearedEntries();
     }
 }

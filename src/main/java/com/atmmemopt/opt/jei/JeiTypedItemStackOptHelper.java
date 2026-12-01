@@ -8,6 +8,7 @@ import net.minecraft.world.item.Item;
 import java.lang.ref.Reference;
 import java.lang.ref.ReferenceQueue;
 import java.lang.ref.WeakReference;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.LongAdder;
 
@@ -35,9 +36,15 @@ public final class JeiTypedItemStackOptHelper {
     private static final LongAdder PATCHED_HITS = new LongAdder();
     private static final LongAdder CAP_REJECTIONS = new LongAdder();
     private static final LongAdder EVICTIONS = new LongAdder();
+    private static final LongAdder TRIM_RUNS = new LongAdder();
+    private static final LongAdder TRIM_PURGED = new LongAdder();
 
     private static volatile int cachedMaxEntries = 262144;
     private static volatile boolean configLoaded = false;
+    /** Runtime mirror of enableJeiTypedItemStackDedup; trim is a no-op while the module is off. */
+    private static volatile boolean trimEnabled = true;
+    private static volatile int lastTrimBefore = 0;
+    private static volatile int lastTrimAfter = 0;
 
     private JeiTypedItemStackOptHelper() {
     }
@@ -48,6 +55,8 @@ public final class JeiTypedItemStackOptHelper {
         }
         try {
             cachedMaxEntries = AtmMemOptConfig.JEI_TYPED_ITEM_STACK_MAX_CACHE_ENTRIES.get();
+            trimEnabled = AtmMemOptConfig.ENABLE_RAM_OPTIMIZATIONS.get()
+                    && AtmMemOptConfig.ENABLE_JEI_TYPED_ITEM_STACK_DEDUP.get();
             configLoaded = true;
             drainQueue();
             if (PATCHED_CACHE.size() > cachedMaxEntries) {
@@ -197,18 +206,81 @@ public final class JeiTypedItemStackOptHelper {
         return removed;
     }
 
-    private static void drainQueue() {
+    /**
+     * Dead-reference-only trim, intended for the JEI registration-end lifecycle point.
+     *
+     * <p>Only entries whose {@link WeakReference#get() referent} is already null may be
+     * removed: those instances are provably unreachable, so dropping the cache node cannot
+     * change any live interning result. A weak ref only reaches {@code get() == null}
+     * before GC enqueues it on some VMs; the bounded sweep closes that gap. A live entry is
+     * never a removal candidate, even when a stale key for the same holder+patch remains.
+     *
+     * @return number of cleared entries removed (0 when the module is disabled)
+     */
+    public static int trimClearedEntries() {
+        if (!trimEnabled) {
+            return 0;
+        }
+        int before = PLAIN_CACHE.size() + PATCHED_CACHE.size();
+        int purged = drainQueue();
+        purged += purgeClearedEntries();
+        int after = PLAIN_CACHE.size() + PATCHED_CACHE.size();
+        TRIM_RUNS.increment();
+        TRIM_PURGED.add(purged);
+        lastTrimBefore = before;
+        lastTrimAfter = after;
+        return purged;
+    }
+
+    /** Drains cleared refs from the queue and returns the number of cache entries removed. */
+    private static int drainQueue() {
+        int removed = 0;
         Reference<?> ref;
         while ((ref = QUEUE.poll()) != null) {
             if (ref instanceof KeyedPlainRef plainRef) {
-                PLAIN_CACHE.remove(plainRef.key, plainRef);
+                if (PLAIN_CACHE.remove(plainRef.key, plainRef)) {
+                    removed++;
+                }
             } else if (ref instanceof KeyedPatchedRef patchedRef) {
                 // Remove by value identity with an O(1) bin lookup: equals() can match a live
                 // replacement ref that compute() inserted for the same holder+patch after
                 // this ref went stale.
-                PATCHED_CACHE.computeIfPresent(patchedRef, (k, v) -> v == patchedRef ? null : v);
+                if (removePatchedIfCurrent(patchedRef)) {
+                    removed++;
+                }
             }
         }
+        return removed;
+    }
+
+    /** Sweeps values whose referent is already cleared but which are not enqueued yet. */
+    private static int purgeClearedEntries() {
+        int purged = 0;
+        for (Map.Entry<Holder<Item>, KeyedPlainRef> entry : PLAIN_CACHE.entrySet()) {
+            KeyedPlainRef value = entry.getValue();
+            if (value.get() == null && PLAIN_CACHE.remove(entry.getKey(), value)) {
+                purged++;
+            }
+        }
+        for (Map.Entry<PatchKey, KeyedPatchedRef> entry : PATCHED_CACHE.entrySet()) {
+            KeyedPatchedRef value = entry.getValue();
+            if (value.get() == null && removePatchedIfCurrent(value)) {
+                purged++;
+            }
+        }
+        return purged;
+    }
+
+    private static boolean removePatchedIfCurrent(KeyedPatchedRef ref) {
+        final boolean[] removed = {false};
+        PATCHED_CACHE.computeIfPresent(ref, (k, v) -> {
+            if (v == ref) {
+                removed[0] = true;
+                return null;
+            }
+            return v;
+        });
+        return removed[0];
     }
 
     public static long getPlainHits() {
@@ -225,6 +297,22 @@ public final class JeiTypedItemStackOptHelper {
 
     public static long getEvictions() {
         return EVICTIONS.sum();
+    }
+
+    public static long getTrimRuns() {
+        return TRIM_RUNS.sum();
+    }
+
+    public static long getTrimPurged() {
+        return TRIM_PURGED.sum();
+    }
+
+    public static int getLastTrimBefore() {
+        return lastTrimBefore;
+    }
+
+    public static int getLastTrimAfter() {
+        return lastTrimAfter;
     }
 
     public static int getPlainCacheSize() {

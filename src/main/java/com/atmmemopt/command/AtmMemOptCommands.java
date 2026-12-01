@@ -264,7 +264,7 @@ public final class AtmMemOptCommands {
 
         boolean m28Cfg = ModList.get().isLoaded("jei") && AtmMemOptConfig.ENABLE_JEI_TYPED_ITEM_STACK_DEDUP.get();
         sendAndLog(source, logBuf, Component.literal(String.format(
-                "M28 (JEI TypedItemStack): %s | plainHits=%d, patchedHits=%d, cache=%d+%d/%d, capRej=%d, evicted=%d",
+                "M28 (JEI TypedItemStack): %s | plainHits=%d, patchedHits=%d, cache=%d+%d/%d, capRej=%d, evicted=%d, trims=%d, trimPurged=%d, lastTrim=%d->%d",
                 AtmMemOptServerCommands.formatModuleState("M28", m28Cfg),
                 JeiTypedItemStackOptHelper.getPlainHits(),
                 JeiTypedItemStackOptHelper.getPatchedHits(),
@@ -272,7 +272,11 @@ public final class AtmMemOptCommands {
                 JeiTypedItemStackOptHelper.getPatchedCacheSize(),
                 JeiTypedItemStackOptHelper.getCachedMaxEntries(),
                 JeiTypedItemStackOptHelper.getCapRejections(),
-                JeiTypedItemStackOptHelper.getEvictions()
+                JeiTypedItemStackOptHelper.getEvictions(),
+                JeiTypedItemStackOptHelper.getTrimRuns(),
+                JeiTypedItemStackOptHelper.getTrimPurged(),
+                JeiTypedItemStackOptHelper.getLastTrimBefore(),
+                JeiTypedItemStackOptHelper.getLastTrimAfter()
         )).withStyle(ChatFormatting.GREEN));
 
         boolean m35Cfg = AtmMemOptConfig.ENABLE_RECIPE_MEMOIZATION.get();

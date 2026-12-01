@@ -115,6 +115,10 @@ public class AtmMemOpt {
             ItemEnchantmentsOptHelper.clearCache();
             DataComponentPatchOptHelper.clearCache();
             TagEntryOptHelper.clearCache();
+            // M12: TagsUpdatedEvent marks startup/datapack-reload completion. Only weak refs
+            // whose ResourceLocation referent is already cleared are removed, so live
+            // interning entries are never affected.
+            onReloadCompletion();
             // M35: do NOT clear here — TagsUpdatedEvent fires immediately after RecipeManager.apply()
             // during world load and client sync, which previously wiped all ~73k newly stored entries
             // before they could ever hit on /reload. RecipeMemoizationHelper.globalKey() already hashes
@@ -135,6 +139,15 @@ public class AtmMemOpt {
 
         StartupSampler.recordMarker("AtmMemOpt constructor end");
         LOGGER.info("AtmMemOpt initialized.");
+    }
+
+    /**
+     * M12 reload/startup-completion trim shared by the TagsUpdatedEvent and client
+     * resource-reload hooks. Package-visible so unit tests exercise the exact entry point
+     * used by those hooks.
+     */
+    static int onReloadCompletion() {
+        return ResourceLocationOptHelper.trimClearedEntries();
     }
 
     private static void clearWorldScopedCaches() {
@@ -272,6 +285,9 @@ public class AtmMemOpt {
                         ModelVertexOptHelper.clearCache();
                         StyleOptHelper.clearCache();
                         LiteralContentsOptHelper.clearCache();
+                        // M12: this listener runs at the end of every client resource reload
+                        // (including the startup load). Trim only provably dead weak entries.
+                        onReloadCompletion();
                         if (cleared > 0) {
                             LOGGER.debug("[AtmMemOpt] Cleared {} BakedQuad cache entries on resource reload.", cleared);
                         }

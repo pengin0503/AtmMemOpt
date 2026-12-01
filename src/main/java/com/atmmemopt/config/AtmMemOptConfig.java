@@ -435,8 +435,8 @@ public final class AtmMemOptConfig {
                 .defineInRange("bakedQuadMaxCacheEntries", 131072, 0, 262144);
 
         BAKED_QUAD_MAX_QUAD_ENTRIES = builder
-                .comment("Module 17: Maximum entries in the BakedQuad instance weak intern cache (independent of the vertex cache cap).")
-                .defineInRange("bakedQuadMaxQuadEntries", 65536, 0, 262144);
+                .comment("Module 17: Maximum entries in the BakedQuad instance weak intern cache (independent of the vertex cache cap). Raised 65536 -> 131072 in Wave 16 to match bakedQuadMaxCacheEntries: the v0.1.2 benchmark measured vertex capRej=0 but quad capRej=18,684, so the old quad cap was rejecting legitimate live dedup candidates.")
+                .defineInRange("bakedQuadMaxQuadEntries", 131072, 0, 262144);
 
         ENABLE_TAG_ENTRY_OPT = builder
                 .comment("Module 16: Intern immutable TagEntry instances across datapack tags.")

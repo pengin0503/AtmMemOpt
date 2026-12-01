@@ -248,7 +248,7 @@ public final class AtmMemOptServerCommands {
         )).withStyle(ChatFormatting.GREEN));
 
         sendAndLog(source, logBuf, Component.literal(String.format(
-                "M12 (ResourceLocation): %s | nsHits=%d, instHits=%d, cacheSize=%d/%d, capRej=%d, namespaceSize=%d/%d, instEvicted=%d, nsEvicted=%d",
+                "M12 (ResourceLocation): %s | nsHits=%d, instHits=%d, cacheSize=%d/%d, capRej=%d, namespaceSize=%d/%d, instEvicted=%d, nsEvicted=%d, trims=%d, trimPurged=%d, lastTrim=%d->%d",
                 formatModuleState("M12", AtmMemOptConfig.ENABLE_RESOURCE_LOCATION_OPT.get()),
                 ResourceLocationOptHelper.getNamespaceHits(),
                 ResourceLocationOptHelper.getInstanceHits(),
@@ -258,7 +258,11 @@ public final class AtmMemOptServerCommands {
                 ResourceLocationOptHelper.getNamespaceCacheSize(),
                 ResourceLocationOptHelper.getCachedMaxNamespaceEntries(),
                 ResourceLocationOptHelper.getInstanceEvictions(),
-                ResourceLocationOptHelper.getNamespaceEvictions()
+                ResourceLocationOptHelper.getNamespaceEvictions(),
+                ResourceLocationOptHelper.getTrimRuns(),
+                ResourceLocationOptHelper.getTrimPurged(),
+                ResourceLocationOptHelper.getLastTrimBefore(),
+                ResourceLocationOptHelper.getLastTrimAfter()
         )).withStyle(ChatFormatting.GREEN));
 
         sendAndLog(source, logBuf, Component.literal(String.format(

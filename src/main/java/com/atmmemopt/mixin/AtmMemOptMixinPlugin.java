@@ -346,18 +346,20 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
                     AtmMemOptConfig.getEarlyBoolean("enableDataMapPreparse", false));
         }
 
-        // Modules 33/34 (Client, JEI): shared registration-window lifecycle mixins.
+        // Modules 28/33/34 (Client, JEI): shared registration-window lifecycle mixins.
         // Both JeiRegistrationWindowMixin and JeiStartObserverWindowMixin close M33's UID
-        // cache and M34's shared thread pool, so they must apply whenever JEI is present
-        // and EITHER M33 or M34 is enabled.
+        // cache, M34's shared thread pool and run M28's dead-reference trim, so they must
+        // apply whenever JEI is present and EITHER M28, M33 or M34 is enabled.
         if (relative.equals("jei.JeiRegistrationWindowMixin")
                 || relative.equals("jei.JeiStartObserverWindowMixin")) {
             boolean jeiPresent = isModPresent("jei");
+            boolean applied28 = recordAndReturn("M28", jeiPresent
+                    && AtmMemOptConfig.getEarlyBoolean("enableJeiTypedItemStackDedup", true));
             boolean applied33 = recordAndReturn("M33", jeiPresent
                     && AtmMemOptConfig.getEarlyBoolean("enableJeiUidMemoization", true));
             boolean applied34 = recordAndReturn("M34", jeiPresent
                     && AtmMemOptConfig.getEarlyBoolean("enableJeiParallelAddRecipes", true));
-            return applied33 || applied34;
+            return applied28 || applied33 || applied34;
         }
 
         // Module 33 (Client, JEI): UID memoization during JEI registration.
@@ -442,6 +444,7 @@ public class AtmMemOptMixinPlugin implements IMixinConfigPlugin {
             boolean stopResolved = hasMethod(targetClass, "stop", "()V");
             if (!startResolved || !stopResolved) {
                 String reason = "JeiStarter window methods missing (start=" + startResolved + ", stop=" + stopResolved + ")";
+                markDegraded("M28", reason);
                 markDegraded("M33", reason);
                 markDegraded("M34", reason);
             }

@@ -91,6 +91,13 @@ class RecipeManagerMixinContractTest {
                 262144, com.atmmemopt.config.AtmMemOptConfig.RESOURCE_LOCATION_MAX_CACHE_ENTRIES.getDefault());
         org.junit.jupiter.api.Assertions.assertEquals(
                 131072, com.atmmemopt.config.AtmMemOptConfig.BAKED_QUAD_MAX_CACHE_ENTRIES.getDefault());
+        // Wave 16 / M17: match the vertex cap; v0.1.2 measured quad capRej=18,684 while
+        // the vertex side had capRej=0.
+        org.junit.jupiter.api.Assertions.assertEquals(
+                131072, com.atmmemopt.config.AtmMemOptConfig.BAKED_QUAD_MAX_QUAD_ENTRIES.getDefault());
+        org.junit.jupiter.api.Assertions.assertEquals(
+                com.atmmemopt.config.AtmMemOptConfig.BAKED_QUAD_MAX_CACHE_ENTRIES.getDefault(),
+                com.atmmemopt.config.AtmMemOptConfig.BAKED_QUAD_MAX_QUAD_ENTRIES.getDefault());
         org.junit.jupiter.api.Assertions.assertEquals(
                 262144, com.atmmemopt.config.AtmMemOptConfig.JEI_TYPED_ITEM_STACK_MAX_CACHE_ENTRIES.getDefault());
     }

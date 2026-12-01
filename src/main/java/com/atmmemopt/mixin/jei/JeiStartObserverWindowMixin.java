@@ -1,6 +1,7 @@
 package com.atmmemopt.mixin.jei;
 
 import com.atmmemopt.opt.jei.JeiParallelAddRecipesHelper;
+import com.atmmemopt.opt.jei.JeiTypedItemStackOptHelper;
 import com.atmmemopt.opt.jei.JeiUidMemoizationHelper;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
@@ -29,6 +30,8 @@ public class JeiStartObserverWindowMixin {
         } finally {
             JeiParallelAddRecipesHelper.endRegistration();
             JeiUidMemoizationHelper.endRegistration();
+            // M28: same registration-end trim on the exceptional/stop path.
+            JeiTypedItemStackOptHelper.trimClearedEntries();
         }
     }
 }
