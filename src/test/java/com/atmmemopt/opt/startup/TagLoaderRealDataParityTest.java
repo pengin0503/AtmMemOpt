@@ -70,8 +70,8 @@ class TagLoaderRealDataParityTest {
             ResourceLocation fileLocation = entry.getKey();
             ResourceLocation tagId = converter.fileToId(fileLocation);
             for (Resource resource : entry.getValue()) {
-                BufferedReader raw = resource.openAsReader();
-                try (Reader reader = session == null ? raw : session.markReader(resource, raw)) {
+                try (BufferedReader raw = resource.openAsReader();
+                     Reader reader = session == null ? raw : session.markReader(resource, raw)) {
                     JsonElement json = TagLoaderPreparseSession.replayJson(
                             session, reader, () -> JsonParser.parseReader(reader));
                     List<TagLoader.EntryWithSource> list =
