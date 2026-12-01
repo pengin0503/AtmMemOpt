@@ -7,6 +7,8 @@ import com.atmmemopt.opt.startup.DataMapPreparseHelper;
 import com.atmmemopt.opt.startup.DataMapPreparseSession;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.JsonOps;
 import net.minecraft.core.Registry;
@@ -129,10 +131,19 @@ public abstract class DataMapLoaderMixin {
         }
     }
 
-    @Inject(method = LOAD_METHOD, at = @At("RETURN"), require = 0, remap = false)
-    private void atmmemopt$afterLoad(
+    @WrapMethod(method = LOAD_METHOD, require = 0, remap = false)
+    private Map atmmemopt$ensureLoadCleanup(
             ResourceManager manager, ProfilerFiller profiler,
-            CallbackInfoReturnable<Map> ci) {
+            Operation<Map> original) {
+        try {
+            return original.call(manager, profiler);
+        } finally {
+            atmmemopt$cleanupAfterLoad();
+        }
+    }
+
+    @Unique
+    private static void atmmemopt$cleanupAfterLoad() {
         DataMapPreparseSession session = ATMMEMOPT$ACTIVE_PREPARSE.get();
         if (session != null) {
             AtmMemOpt.LOGGER.info(

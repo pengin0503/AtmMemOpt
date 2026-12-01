@@ -309,6 +309,20 @@ public final class JeiParallelAddRecipesHelper {
     }
 
     /**
+     * Fail-closed merge decision: returns {@code true} whenever a recipe must be recomputed
+     * sequentially on the caller thread rather than trusting the worker's {@link Precomputed}
+     * result. Any doubt (category-wide {@code forcedSequential}, {@code null} result, non-null
+     * {@code failure}, or non-skipped entry with {@code supplier == null}, including
+     * {@code Precomputed.failed(null)}) forces sequential redo — never a silent skip.
+     */
+    public static boolean needsSequentialRedo(boolean forcedSequential, Precomputed precomputed) {
+        return forcedSequential
+                || precomputed == null
+                || precomputed.failure != null
+                || (!precomputed.skipped && precomputed.supplier == null);
+    }
+
+    /**
      * Exact sequential re-computation for a recipe whose worker failed. Called on the
      * main thread without a catch so exceptions propagate exactly as stock JEI does.
      * Returns null for hidden/unhandled recipes.

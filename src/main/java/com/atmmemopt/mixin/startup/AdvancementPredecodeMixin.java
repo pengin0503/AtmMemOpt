@@ -5,6 +5,7 @@ import com.atmmemopt.config.AtmMemOptConfig;
 import com.atmmemopt.mixin.recipe.ContextAwareReloadListenerInvoker;
 import com.atmmemopt.opt.startup.AdvancementPredecodeSession;
 import com.google.gson.JsonElement;
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mojang.serialization.Codec;
@@ -144,13 +145,22 @@ public abstract class AdvancementPredecodeMixin {
         return AdvancementPredecodeSession.valueOrRethrow(outcome);
     }
 
-    @Inject(method = ATMMEMOPT$APPLY, at = @At("RETURN"), require = 0)
-    private void atmmemopt$finishPredecodeApply(
+    @WrapMethod(method = ATMMEMOPT$APPLY, require = 0)
+    private void atmmemopt$ensurePredecodeCleanup(
             Map<ResourceLocation, JsonElement> input,
             ResourceManager resourceManager,
             ProfilerFiller profiler,
-            CallbackInfo ci
+            Operation<Void> original
     ) {
+        try {
+            original.call(input, resourceManager, profiler);
+        } finally {
+            atmmemopt$cleanupAfterApply();
+        }
+    }
+
+    @Unique
+    private static void atmmemopt$cleanupAfterApply() {
         AdvancementPredecodeSession session = ATMMEMOPT$ACTIVE_PREDECODE.get();
         ATMMEMOPT$ACTIVE_PREDECODE.remove();
         if (session != null) {
