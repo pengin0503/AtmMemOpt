@@ -30,10 +30,9 @@ public class JeiStartObserverWindowMixin {
         } finally {
             JeiParallelAddRecipesHelper.endRegistration();
             JeiUidMemoizationHelper.endRegistration();
-            JeiTypedItemStackOptHelper.endRegistration();
-            // M28: same registration-end trim + cold-entry shrink on the exceptional/stop path.
-            JeiTypedItemStackOptHelper.trimClearedEntries();
-            JeiTypedItemStackOptHelper.shrinkColdEntries();
+            // M28: idempotent registration-end trim + cold-entry shrink (runs shrink on
+            // exceptional exits; no-op for shrink if JeiRegistrationWindowMixin already ran it).
+            JeiTypedItemStackOptHelper.closeRegistrationWindow();
         }
     }
 }

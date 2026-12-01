@@ -5,6 +5,7 @@ import com.atmmemopt.opt.startup.TagLoaderPreparseHelper;
 import com.atmmemopt.opt.startup.TagLoaderPreparseSession;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mojang.serialization.Codec;
@@ -104,9 +105,18 @@ public abstract class TagLoaderLoadPreparseMixin {
         }
     }
 
-    @Inject(method = ATMMEMOPT$LOAD, at = @At("RETURN"), require = 0)
-    private void atmmemopt$afterLoad(
-            ResourceManager manager, CallbackInfoReturnable<Map> cir) {
+    @WrapMethod(method = ATMMEMOPT$LOAD, require = 0)
+    private Map atmmemopt$ensureLoadCleanup(
+            ResourceManager manager, Operation<Map> original) {
+        try {
+            return original.call(manager);
+        } finally {
+            atmmemopt$cleanupAfterLoad();
+        }
+    }
+
+    @Unique
+    private static void atmmemopt$cleanupAfterLoad() {
         TagLoaderPreparseSession session = ATMMEMOPT$ACTIVE_PREPARSE.get();
         ATMMEMOPT$ACTIVE_PREPARSE.remove();
         if (session != null) {

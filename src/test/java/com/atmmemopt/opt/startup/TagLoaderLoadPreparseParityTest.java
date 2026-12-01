@@ -494,6 +494,7 @@ class TagLoaderLoadPreparseParityTest {
             String load = "load(Lnet/minecraft/server/packs/resources/ResourceManager;)Ljava/util/Map;";
             Set<String> wraps = new LinkedHashSet<>();
             int injects = 0;
+            int wrapMethods = 0;
             for (MethodNode method : node.methods) {
                 if (method.visibleAnnotations == null) {
                     continue;
@@ -502,7 +503,16 @@ class TagLoaderLoadPreparseParityTest {
                     if ("Lorg/spongepowered/asm/mixin/injection/Inject;".equals(annotation.desc)) {
                         assertEquals(load, annotationString(annotation, "method"),
                                 "@Inject must target load only");
+                        AnnotationNode at = annotationAnnotation(annotation, "at");
+                        assertNotNull(at, "@Inject must declare @At");
+                        assertEquals("HEAD", annotationString(at, "value"),
+                                "@Inject must target HEAD only");
                         injects++;
+                    } else if ("Lcom/llamalad7/mixinextras/injector/wrapmethod/WrapMethod;"
+                            .equals(annotation.desc)) {
+                        assertEquals(load, annotationString(annotation, "method"),
+                                "@WrapMethod must target load only");
+                        wrapMethods++;
                     } else if ("Lcom/llamalad7/mixinextras/injector/wrapoperation/WrapOperation;"
                             .equals(annotation.desc)) {
                         assertEquals(load, annotationString(annotation, "method"),
@@ -513,7 +523,8 @@ class TagLoaderLoadPreparseParityTest {
                     }
                 }
             }
-            assertEquals(2, injects, "HEAD + RETURN hooks only");
+            assertEquals(1, injects, "HEAD @Inject + @WrapMethod only (single HEAD @Inject)");
+            assertEquals(1, wrapMethods, "HEAD @Inject + @WrapMethod only (single @WrapMethod)");
             assertEquals(Set.of(
                     "Lnet/minecraft/resources/FileToIdConverter;listMatchingResourceStacks"
                             + "(Lnet/minecraft/server/packs/resources/ResourceManager;)Ljava/util/Map;",

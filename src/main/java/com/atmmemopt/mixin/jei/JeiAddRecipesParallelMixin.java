@@ -72,6 +72,13 @@ public class JeiAddRecipesParallelMixin {
         boolean forcedSequential = batch.anyFailure;
         if (forcedSequential) {
             JeiParallelAddRecipesHelper.noteCategoryFailure(typeUid.toString());
+            // PR #26 log-filter guard: formatting must never escape into the merge loop.
+            try {
+                LOGGER.warn("[AtmMemOpt] M34: parallel precompute failed for category '{}' ({} worker failure(s) in {} recipe(s)); falling back to sequential redo for all recipes in this category.",
+                        typeUid.toString(), batch.failures, recipes.size());
+            } catch (Throwable ignored) {
+                // Diagnostics are best effort; sequential fallback is already active.
+            }
         }
 
         List added = new ArrayList<>(recipes.size());
@@ -79,14 +86,14 @@ public class JeiAddRecipesParallelMixin {
         for (int i = 0; i < recipes.size(); i++) {
             Object recipe = recipes.get(i);
             JeiParallelAddRecipesHelper.Precomputed precomputed = forcedSequential
-                    ? JeiParallelAddRecipesHelper.Precomputed.failed(null)
+                    ? null
                     : batch.results.get(i);
             try {
                 RecipeIngredientSupplier supplier;
-                if (precomputed.failure != null) {
-                    // Worker threw: redo this recipe on the caller thread with no overrides.
-                    // A failure blocks the whole category, so every remaining recipe takes
-                    // this path too. Exceptions here propagate like stock JEI's addRecipe.
+                if (JeiParallelAddRecipesHelper.needsSequentialRedo(forcedSequential, precomputed)) {
+                    // Worker threw (or category fell back to sequential, or precomputed result is
+                    // incomplete): redo this recipe on the caller thread with no overrides.
+                    // Exceptions here propagate like stock JEI's addRecipe.
                     redone++;
                     supplier = JeiParallelAddRecipesHelper.sequentialSupplier(
                             recipe, recipeCategory, hiddenRecipes, ingredientManager, roles);

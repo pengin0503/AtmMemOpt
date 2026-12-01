@@ -11,6 +11,7 @@ import java.lang.ref.WeakReference;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.LongAdder;
 
 /**
@@ -54,6 +55,13 @@ public final class JeiTypedItemStackOptHelper {
      * entry with lastHitEpoch < currentEpoch had zero hits in the current epoch and is evicted.
      */
     private static final AtomicInteger CURRENT_EPOCH = new AtomicInteger(1);
+    /**
+     * Monotonic registration-window id and last window id for which {@link #closeRegistrationWindow()}
+     * ran {@link #shrinkColdEntries()}. Ensures paired RETURN + finally hooks shrink at most once
+     * per JEI start window so hot entries are never evicted by an immediate second epoch bump.
+     */
+    private static final AtomicLong REGISTRATION_WINDOW_ID = new AtomicLong(0);
+    private static final AtomicLong LAST_SHRUNK_WINDOW_ID = new AtomicLong(-1);
 
     private static volatile int cachedMaxEntries = 262144;
     private static volatile boolean configLoaded = false;
@@ -234,11 +242,29 @@ public final class JeiTypedItemStackOptHelper {
     /** Marks the start of a JEI registration burst; {@link #trimClearedEntries()} is a no-op until {@link #endRegistration()}. */
     public static void beginRegistration() {
         registrationActive = true;
+        REGISTRATION_WINDOW_ID.incrementAndGet();
     }
 
     /** Marks the end of a JEI registration burst, allowing subsequent {@link #trimClearedEntries()} calls to run. */
     public static void endRegistration() {
         registrationActive = false;
+    }
+
+    /**
+     * Closes the JEI registration window and runs post-registration maintenance, invoking
+     * {@link #shrinkColdEntries()} at most once per {@link #beginRegistration()} window.
+     *
+     * <p>Both {@code JeiStarter.start()} (RETURN) and {@code StartEventObserver.transitionState}
+     * (try/finally) call this method so exceptional exits still close the window while normal
+     * exits do not advance {@code CURRENT_EPOCH} twice back-to-back.
+     */
+    public static void closeRegistrationWindow() {
+        endRegistration();
+        trimClearedEntries();
+        long windowId = REGISTRATION_WINDOW_ID.get();
+        if (windowId > 0 && LAST_SHRUNK_WINDOW_ID.getAndSet(windowId) != windowId) {
+            shrinkColdEntries();
+        }
     }
 
     public static boolean isRegistrationActive() {

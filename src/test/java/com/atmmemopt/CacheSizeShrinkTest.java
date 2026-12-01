@@ -246,6 +246,70 @@ class CacheSizeShrinkTest {
         }
     }
 
+    @Test
+    void m28DoubleCloseWindowOnNormalJeiStartShrinksOnlyOnceAndRetainsHotEntries() throws Exception {
+        JeiTypedItemStackOptHelper.clearCache();
+        try {
+            Holder<Item> hotPlainHolder = newIdentityHolder();
+            Holder<Item> coldPlainHolder = newIdentityHolder();
+            Holder<Item> hotPatchedHolder = newIdentityHolder();
+            Holder<Item> coldPatchedHolder = newIdentityHolder();
+
+            DataComponentType<Integer> type = DataComponentType.<Integer>builder().persistent(Codec.INT).build();
+            DataComponentPatch hotPatch = DataComponentPatch.builder().set(type, 10).build();
+            DataComponentPatch coldPatch = DataComponentPatch.builder().set(type, 20).build();
+
+            Object hotPlain = new Object();
+            Object coldPlain = new Object();
+            Object hotPatched = new Object();
+            Object coldPatched = new Object();
+
+            long runsBefore = JeiTypedItemStackOptHelper.getShrinkRuns();
+            long evictedBefore = JeiTypedItemStackOptHelper.getShrinkEvicted();
+
+            // 1. JEI start HEAD opens the registration window.
+            JeiTypedItemStackOptHelper.beginRegistration();
+            JeiTypedItemStackOptHelper.internPlain(hotPlainHolder, hotPlain);
+            JeiTypedItemStackOptHelper.internPlain(coldPlainHolder, coldPlain);
+            JeiTypedItemStackOptHelper.intern(hotPatchedHolder, hotPatch, hotPatched);
+            JeiTypedItemStackOptHelper.intern(coldPatchedHolder, coldPatch, coldPatched);
+
+            // Hot entries are looked up during registration; cold entries are one-shot.
+            assertSame(hotPlain, JeiTypedItemStackOptHelper.internPlain(hotPlainHolder, new Object()));
+            assertSame(hotPatched, JeiTypedItemStackOptHelper.intern(hotPatchedHolder, hotPatch, new Object()));
+
+            // 2. JeiStarter.start() RETURN closes the window (first close).
+            JeiRegistrationWindowMixin mixin = new JeiRegistrationWindowMixin();
+            Method close = JeiRegistrationWindowMixin.class.getDeclaredMethod("atmmemopt$closeRegistrationWindow");
+            close.setAccessible(true);
+            close.invoke(mixin);
+
+            // 3. StartEventObserver.transitionState finally closes the window immediately after (second close).
+            JeiTypedItemStackOptHelper.closeRegistrationWindow();
+
+            // Must shrink exactly once for the window, evicting only the 2 cold entries and retaining both hot entries.
+            assertEquals(runsBefore + 1, JeiTypedItemStackOptHelper.getShrinkRuns(),
+                    "paired RETURN + finally close must shrink at most once per JEI start window");
+            assertEquals(evictedBefore + 2, JeiTypedItemStackOptHelper.getShrinkEvicted(),
+                    "only cold one-shot entries should be evicted");
+            assertEquals(1, rawMap(JeiTypedItemStackOptHelper.class, "PLAIN_CACHE").size());
+            assertEquals(1, rawMap(JeiTypedItemStackOptHelper.class, "PATCHED_CACHE").size());
+            assertSame(hotPlain, JeiTypedItemStackOptHelper.internPlain(hotPlainHolder, new Object()),
+                    "hot plain entry must survive normal JEI start");
+            assertSame(hotPatched, JeiTypedItemStackOptHelper.intern(hotPatchedHolder, hotPatch, new Object()),
+                    "hot patched entry must survive normal JEI start");
+
+            // 4. A subsequent JEI start window gets its own single shrink.
+            JeiTypedItemStackOptHelper.beginRegistration();
+            JeiTypedItemStackOptHelper.closeRegistrationWindow();
+            assertEquals(runsBefore + 2, JeiTypedItemStackOptHelper.getShrinkRuns(),
+                    "a new registration window must allow one new shrink");
+        } finally {
+            JeiTypedItemStackOptHelper.endRegistration();
+            JeiTypedItemStackOptHelper.clearCache();
+        }
+    }
+
     @SuppressWarnings("unchecked")
     private static Map<Object, Object> rawMap(Class<?> owner, String fieldName) throws Exception {
         Field field = owner.getDeclaredField(fieldName);

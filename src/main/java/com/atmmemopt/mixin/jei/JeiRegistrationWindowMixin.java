@@ -40,12 +40,10 @@ public class JeiRegistrationWindowMixin {
     private void atmmemopt$closeRegistrationWindow() {
         JeiParallelAddRecipesHelper.endRegistration();
         JeiUidMemoizationHelper.endRegistration();
-        JeiTypedItemStackOptHelper.endRegistration();
         // M28: JEI's registration phase is the transient-allocation peak for
         // NormalizedTypedItem(Stack) instances. Once registration is over, drop cleared
-        // weak refs and evict cold (one-shot / untouched-in-epoch) entries while retaining
-        // hot entries that were looked up during registration.
-        JeiTypedItemStackOptHelper.trimClearedEntries();
-        JeiTypedItemStackOptHelper.shrinkColdEntries();
+        // weak refs and evict cold (one-shot / untouched-in-epoch) entries at most once
+        // per registration window while retaining hot entries looked up during registration.
+        JeiTypedItemStackOptHelper.closeRegistrationWindow();
     }
 }
