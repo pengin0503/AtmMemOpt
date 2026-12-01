@@ -54,7 +54,7 @@ public final class TagLoaderPreparseSession {
             return new Outcome(null, null, error, false);
         }
 
-        static Outcome conditionBearing() {
+        static Outcome ofConditionBearing() {
             return new Outcome(null, null, null, true);
         }
 
@@ -265,7 +265,7 @@ public final class TagLoaderPreparseSession {
             Parsed parsed = outcome == null ? null : outcome.value;
             if (outcome != null && outcome.error == null && parsed != null && parsed.conditionBearing()) {
                 conditionFallbacks++;
-                byResource.put(resource, Outcome.conditionBearing());
+                byResource.put(resource, Outcome.ofConditionBearing());
                 continue;
             }
             if (outcome != null && outcome.error == null && parsed != null
