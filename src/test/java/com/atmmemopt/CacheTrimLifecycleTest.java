@@ -1,5 +1,6 @@
 package com.atmmemopt;
 
+import com.atmmemopt.config.AtmMemOptConfig;
 import com.atmmemopt.mixin.jei.JeiRegistrationWindowMixin;
 import com.atmmemopt.opt.jei.JeiTypedItemStackOptHelper;
 import com.atmmemopt.opt.resloc.ResourceLocationOptHelper;
@@ -204,6 +205,234 @@ class CacheTrimLifecycleTest {
             ResourceLocationOptHelper.clearWeakCache();
             JeiTypedItemStackOptHelper.clearCache();
         }
+    }
+
+    @Test
+    void m12LookupIdentityAndRecomputeEqualityAcrossTrim() throws Exception {
+        ResourceLocationOptHelper.clearWeakCache();
+
+        ResourceLocation live = ResourceLocation.fromNamespaceAndPath("trim_id", "live");
+        ResourceLocation dead = ResourceLocation.fromNamespaceAndPath("trim_id", "dead");
+        ResourceLocation internedLive = ResourceLocationOptHelper.intern(live);
+        ResourceLocation internedDead = ResourceLocationOptHelper.intern(dead);
+
+        assertSame(internedLive, ResourceLocationOptHelper.intern(
+                ResourceLocation.fromNamespaceAndPath("trim_id", "live")));
+
+        Map<Object, Object> cache = rawMap(ResourceLocationOptHelper.class, "CACHE");
+        Object deadRef = refForReferent(cache, internedDead);
+        assertNotNull(deadRef);
+        ((Reference<?>) deadRef).clear();
+
+        int removed = ResourceLocationOptHelper.trimClearedEntries();
+        assertEquals(1, removed);
+
+        // Live entry keeps exact identity across the trim.
+        assertSame(internedLive, ResourceLocationOptHelper.intern(
+                ResourceLocation.fromNamespaceAndPath("trim_id", "live")));
+
+        // Trimmed dead key recomputes to an equal ResourceLocation and re-interns cleanly.
+        ResourceLocation recomputed = ResourceLocation.fromNamespaceAndPath("trim_id", "dead");
+        ResourceLocation afterTrim = ResourceLocationOptHelper.intern(recomputed);
+        assertEquals(dead, afterTrim);
+        assertSame(recomputed, afterTrim);
+
+        ResourceLocationOptHelper.clearWeakCache();
+    }
+
+    @Test
+    void m28LookupIdentityAndRecomputeEqualityAcrossTrim() throws Exception {
+        JeiTypedItemStackOptHelper.clearCache();
+
+        Holder<Item> livePlainHolder = newIdentityHolder();
+        Holder<Item> livePatchedHolder = newIdentityHolder();
+        Holder<Item> deadPatchedHolder = newIdentityHolder();
+        DataComponentType<Integer> type = DataComponentType.<Integer>builder().persistent(Codec.INT).build();
+        DataComponentPatch livePatch = DataComponentPatch.builder().set(type, 10).build();
+        DataComponentPatch deadPatch = DataComponentPatch.builder().set(type, 20).build();
+        Object livePlain = new Object();
+        Object livePatched = new Object();
+        Object deadPatched = new Object();
+
+        JeiTypedItemStackOptHelper.internPlain(livePlainHolder, livePlain);
+        JeiTypedItemStackOptHelper.intern(livePatchedHolder, livePatch, livePatched);
+        JeiTypedItemStackOptHelper.intern(deadPatchedHolder, deadPatch, deadPatched);
+
+        assertSame(livePlain, JeiTypedItemStackOptHelper.internPlain(livePlainHolder, new Object()));
+        assertSame(livePatched, JeiTypedItemStackOptHelper.intern(livePatchedHolder, livePatch, new Object()));
+
+        Map<Object, Object> patchedCache = rawMap(JeiTypedItemStackOptHelper.class, "PATCHED_CACHE");
+        Object deadPatchedRef = refForReferent(patchedCache, deadPatched);
+        assertNotNull(deadPatchedRef);
+        ((Reference<?>) deadPatchedRef).clear();
+
+        int removed = JeiTypedItemStackOptHelper.trimClearedEntries();
+        assertEquals(1, removed);
+
+        // Live plain & patched entries keep exact identity across the trim.
+        assertSame(livePlain, JeiTypedItemStackOptHelper.internPlain(livePlainHolder, new Object()));
+        assertSame(livePatched, JeiTypedItemStackOptHelper.intern(livePatchedHolder, livePatch, new Object()));
+
+        // Trimmed dead key re-interns cleanly on recompute.
+        Object recomputed = new Object();
+        assertSame(recomputed, JeiTypedItemStackOptHelper.intern(deadPatchedHolder, deadPatch, recomputed));
+
+        JeiTypedItemStackOptHelper.clearCache();
+    }
+
+    @Test
+    void m12TrimIsNoOpDuringActiveReloadBurst() throws Exception {
+        ResourceLocationOptHelper.clearWeakCache();
+
+        ResourceLocation dead = ResourceLocation.fromNamespaceAndPath("trim_burst", "dead");
+        ResourceLocation internedDead = ResourceLocationOptHelper.intern(dead);
+        Map<Object, Object> cache = rawMap(ResourceLocationOptHelper.class, "CACHE");
+        Object deadRef = refForReferent(cache, internedDead);
+        assertNotNull(deadRef);
+        ((Reference<?>) deadRef).clear();
+
+        long trimsBefore = ResourceLocationOptHelper.getTrimRuns();
+        long purgedBefore = ResourceLocationOptHelper.getTrimPurged();
+
+        ResourceLocationOptHelper.beginReload();
+        try {
+            assertTrue(ResourceLocationOptHelper.isReloadActive());
+            assertEquals(0, AtmMemOpt.onReloadCompletion());
+            assertEquals(0, ResourceLocationOptHelper.trimClearedEntries());
+            assertEquals(trimsBefore, ResourceLocationOptHelper.getTrimRuns());
+            assertEquals(purgedBefore, ResourceLocationOptHelper.getTrimPurged());
+            assertEquals(1, cache.size(), "dead entry must not be trimmed during an active reload burst");
+        } finally {
+            ResourceLocationOptHelper.endReload();
+        }
+
+        assertFalse(ResourceLocationOptHelper.isReloadActive());
+        assertEquals(1, AtmMemOpt.onReloadCompletion());
+        assertEquals(trimsBefore + 1, ResourceLocationOptHelper.getTrimRuns());
+        assertEquals(purgedBefore + 1, ResourceLocationOptHelper.getTrimPurged());
+        assertEquals(0, cache.size());
+
+        ResourceLocationOptHelper.clearWeakCache();
+    }
+
+    @Test
+    void m28TrimIsNoOpDuringActiveRegistrationBurst() throws Exception {
+        JeiTypedItemStackOptHelper.clearCache();
+
+        Holder<Item> deadHolder = newIdentityHolder();
+        Object deadPlain = new Object();
+        JeiTypedItemStackOptHelper.internPlain(deadHolder, deadPlain);
+        Map<Object, Object> plainCache = rawMap(JeiTypedItemStackOptHelper.class, "PLAIN_CACHE");
+        Object deadRef = plainCache.get(deadHolder);
+        assertNotNull(deadRef);
+        ((Reference<?>) deadRef).clear();
+
+        long trimsBefore = JeiTypedItemStackOptHelper.getTrimRuns();
+        long purgedBefore = JeiTypedItemStackOptHelper.getTrimPurged();
+
+        JeiTypedItemStackOptHelper.beginRegistration();
+        try {
+            assertTrue(JeiTypedItemStackOptHelper.isRegistrationActive());
+            assertEquals(0, JeiTypedItemStackOptHelper.trimClearedEntries());
+            assertEquals(trimsBefore, JeiTypedItemStackOptHelper.getTrimRuns());
+            assertEquals(purgedBefore, JeiTypedItemStackOptHelper.getTrimPurged());
+            assertEquals(1, plainCache.size(), "dead entry must not be trimmed during an active JEI registration burst");
+        } finally {
+            JeiTypedItemStackOptHelper.endRegistration();
+        }
+
+        assertFalse(JeiTypedItemStackOptHelper.isRegistrationActive());
+        assertEquals(1, JeiTypedItemStackOptHelper.trimClearedEntries());
+        assertEquals(trimsBefore + 1, JeiTypedItemStackOptHelper.getTrimRuns());
+        assertEquals(purgedBefore + 1, JeiTypedItemStackOptHelper.getTrimPurged());
+        assertEquals(0, plainCache.size());
+
+        JeiTypedItemStackOptHelper.clearCache();
+    }
+
+    @Test
+    void postLoadCacheTrimOffSkipsTrimWhileInterningStaysActive() throws Exception {
+        assertTrue(AtmMemOptConfig.ENABLE_POST_LOAD_CACHE_TRIM.getDefault());
+        ResourceLocationOptHelper.clearWeakCache();
+        JeiTypedItemStackOptHelper.clearCache();
+
+        long m12Trims = ResourceLocationOptHelper.getTrimRuns();
+        long m12Purged = ResourceLocationOptHelper.getTrimPurged();
+        long m28Trims = JeiTypedItemStackOptHelper.getTrimRuns();
+        long m28Purged = JeiTypedItemStackOptHelper.getTrimPurged();
+
+        setTrimEnabled(ResourceLocationOptHelper.class, false);
+        setTrimEnabled(JeiTypedItemStackOptHelper.class, false);
+        try {
+            ResourceLocation rl = ResourceLocation.fromNamespaceAndPath("trim_off", "kept");
+            ResourceLocation internedRl = ResourceLocationOptHelper.intern(rl);
+            assertSame(internedRl, ResourceLocationOptHelper.intern(
+                    ResourceLocation.fromNamespaceAndPath("trim_off", "kept")),
+                    "M12 interning must remain active when post-load trim is OFF");
+
+            Holder<Item> holder = newIdentityHolder();
+            Object plain = new Object();
+            JeiTypedItemStackOptHelper.internPlain(holder, plain);
+            assertSame(plain, JeiTypedItemStackOptHelper.internPlain(holder, new Object()),
+                    "M28 interning must remain active when post-load trim is OFF");
+
+            assertEquals(0, AtmMemOpt.onReloadCompletion());
+            assertEquals(0, JeiTypedItemStackOptHelper.trimClearedEntries());
+            assertEquals(m12Trims, ResourceLocationOptHelper.getTrimRuns());
+            assertEquals(m12Purged, ResourceLocationOptHelper.getTrimPurged());
+            assertEquals(m28Trims, JeiTypedItemStackOptHelper.getTrimRuns());
+            assertEquals(m28Purged, JeiTypedItemStackOptHelper.getTrimPurged());
+        } finally {
+            setTrimEnabled(ResourceLocationOptHelper.class, true);
+            setTrimEnabled(JeiTypedItemStackOptHelper.class, true);
+            ResourceLocationOptHelper.clearWeakCache();
+            JeiTypedItemStackOptHelper.clearCache();
+        }
+    }
+
+    @Test
+    void m28TrimEvictsPatchedEntriesWithDeadPatchRef() throws Exception {
+        JeiTypedItemStackOptHelper.clearCache();
+
+        Holder<Item> liveHolder = newIdentityHolder();
+        Holder<Item> deadPatchHolder = newIdentityHolder();
+        DataComponentType<Integer> type = DataComponentType.<Integer>builder().persistent(Codec.INT).build();
+        DataComponentPatch livePatch = DataComponentPatch.builder().set(type, 100).build();
+        DataComponentPatch deadPatch = DataComponentPatch.builder().set(type, 200).build();
+        Object livePatched = new Object();
+        Object deadPatchValue = new Object();
+
+        JeiTypedItemStackOptHelper.intern(liveHolder, livePatch, livePatched);
+        JeiTypedItemStackOptHelper.intern(deadPatchHolder, deadPatch, deadPatchValue);
+
+        Map<Object, Object> patchedCache = rawMap(JeiTypedItemStackOptHelper.class, "PATCHED_CACHE");
+        Object livePatchedRef = refForReferent(patchedCache, livePatched);
+        Object deadPatchKeyRef = refForReferent(patchedCache, deadPatchValue);
+        assertNotNull(livePatchedRef);
+        assertNotNull(deadPatchKeyRef);
+
+        // Clear only KeyedPatchedRef.patchRef while keeping the value referent strongly alive.
+        Field patchRefField = deadPatchKeyRef.getClass().getDeclaredField("patchRef");
+        patchRefField.setAccessible(true);
+        ((Reference<?>) patchRefField.get(deadPatchKeyRef)).clear();
+        assertSame(deadPatchValue, ((Reference<?>) deadPatchKeyRef).get(),
+                "value referent stays live; only patchRef is cleared");
+
+        long trimsBefore = JeiTypedItemStackOptHelper.getTrimRuns();
+        long purgedBefore = JeiTypedItemStackOptHelper.getTrimPurged();
+
+        int removed = JeiTypedItemStackOptHelper.trimClearedEntries();
+
+        assertEquals(1, removed, "entry with dead patchRef can never match again and must be evicted");
+        assertEquals(trimsBefore + 1, JeiTypedItemStackOptHelper.getTrimRuns());
+        assertEquals(purgedBefore + 1, JeiTypedItemStackOptHelper.getTrimPurged());
+        assertEquals(2, JeiTypedItemStackOptHelper.getLastTrimBefore());
+        assertEquals(1, JeiTypedItemStackOptHelper.getLastTrimAfter());
+        assertEquals(1, patchedCache.size());
+        assertTrue(patchedCache.containsValue(livePatchedRef), "live patched entry must remain");
+        assertFalse(patchedCache.containsValue(deadPatchKeyRef), "dead patchRef entry must be removed");
+
+        JeiTypedItemStackOptHelper.clearCache();
     }
 
     private static Object refForReferent(Map<Object, Object> cache, Object referent) {

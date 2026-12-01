@@ -38,8 +38,10 @@ public final class ResourceLocationOptHelper {
     private static volatile int cachedMaxNamespaceEntries = 4096;
     private static volatile boolean configLoaded = false;
     private static volatile boolean conservativeCache = false;
-    /** Runtime mirror of enableResourceLocationOpt; trim is a no-op while the module is off. */
+    /** Runtime mirror of RAM + M12 + enablePostLoadCacheTrim; trim is a no-op when false. */
     private static volatile boolean trimEnabled = true;
+    /** Active-burst guard: trim is a no-op while a reload burst is in flight. */
+    private static volatile boolean reloadActive = false;
     private static volatile int lastTrimBefore = 0;
     private static volatile int lastTrimAfter = 0;
 
@@ -57,7 +59,8 @@ public final class ResourceLocationOptHelper {
         }
         try {
             trimEnabled = AtmMemOptConfig.ENABLE_RAM_OPTIMIZATIONS.get()
-                    && AtmMemOptConfig.ENABLE_RESOURCE_LOCATION_OPT.get();
+                    && AtmMemOptConfig.ENABLE_RESOURCE_LOCATION_OPT.get()
+                    && AtmMemOptConfig.ENABLE_POST_LOAD_CACHE_TRIM.get();
             conservativeCache = AtmMemOptConfig.RESOURCE_LOCATION_CONSERVATIVE_CACHE.get();
             int configured = AtmMemOptConfig.RESOURCE_LOCATION_MAX_CACHE_ENTRIES.get();
             // Conservative mode halves the effective instance-cache cap on every refresh.
@@ -192,6 +195,24 @@ public final class ResourceLocationOptHelper {
         return removed;
     }
 
+    /** Marks the start of a reload burst; {@link #trimClearedEntries()} is a no-op until {@link #endReload()}. */
+    public static void beginReload() {
+        reloadActive = true;
+    }
+
+    /** Marks the end of a reload burst, allowing subsequent {@link #trimClearedEntries()} calls to run. */
+    public static void endReload() {
+        reloadActive = false;
+    }
+
+    public static boolean isReloadActive() {
+        return reloadActive;
+    }
+
+    public static boolean isTrimEnabled() {
+        return trimEnabled;
+    }
+
     /**
      * Dead-reference-only trim, intended for existing reload/startup completion hooks
      * (client resource-reload listener and TagsUpdatedEvent).
@@ -202,10 +223,10 @@ public final class ResourceLocationOptHelper {
      * string cache is strong and is deliberately untouched. The bounded sweep also catches
      * refs cleared by GC but not yet enqueued.
      *
-     * @return number of cleared entries removed (0 when the module is disabled)
+     * @return number of cleared entries removed (0 when trim is disabled or a reload burst is active)
      */
     public static int trimClearedEntries() {
-        if (!trimEnabled) {
+        if (!trimEnabled || reloadActive) {
             return 0;
         }
         int before = CACHE.size();

@@ -151,7 +151,8 @@ public class AtmMemOpt {
     /**
      * M12 reload/startup-completion trim shared by the TagsUpdatedEvent and client
      * resource-reload hooks. Package-visible so unit tests exercise the exact entry point
-     * used by those hooks.
+     * used by those hooks. No-op while {@link ResourceLocationOptHelper#beginReload()} is
+     * active or {@code enablePostLoadCacheTrim} is false.
      */
     static int onReloadCompletion() {
         return ResourceLocationOptHelper.trimClearedEntries();
@@ -290,19 +291,25 @@ public class AtmMemOpt {
             });
             modEventBus.addListener((RegisterClientReloadListenersEvent event) ->
                     event.registerReloadListener((ResourceManagerReloadListener) resourceManager -> {
-                        int cleared = BakedQuadOptHelper.clearCache();
-                        ModelVertexOptHelper.clearCache();
-                        StyleOptHelper.clearCache();
-                        LiteralContentsOptHelper.clearCache();
+                        ResourceLocationOptHelper.beginReload();
+                        int cleared;
+                        try {
+                            cleared = BakedQuadOptHelper.clearCache();
+                            ModelVertexOptHelper.clearCache();
+                            StyleOptHelper.clearCache();
+                            LiteralContentsOptHelper.clearCache();
+                            // Diagnostics only: reset font counters and audit reachable staging maps.
+                            FontNativeImageHelper.reset();
+                            ModelBakeryAuditHelper.audit();
+                        } finally {
+                            ResourceLocationOptHelper.endReload();
+                        }
                         // M12: this listener runs at the end of every client resource reload
                         // (including the startup load). Trim only provably dead weak entries.
                         onReloadCompletion();
                         if (cleared > 0) {
                             LOGGER.debug("[AtmMemOpt] Cleared {} BakedQuad cache entries on resource reload.", cleared);
                         }
-                        // Diagnostics only: reset font counters and audit reachable staging maps.
-                        FontNativeImageHelper.reset();
-                        ModelBakeryAuditHelper.audit();
                     }));
         }
 

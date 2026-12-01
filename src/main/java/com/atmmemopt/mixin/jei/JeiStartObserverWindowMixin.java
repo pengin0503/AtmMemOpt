@@ -30,6 +30,7 @@ public class JeiStartObserverWindowMixin {
         } finally {
             JeiParallelAddRecipesHelper.endRegistration();
             JeiUidMemoizationHelper.endRegistration();
+            JeiTypedItemStackOptHelper.endRegistration();
             // M28: same registration-end trim on the exceptional/stop path.
             JeiTypedItemStackOptHelper.trimClearedEntries();
         }
