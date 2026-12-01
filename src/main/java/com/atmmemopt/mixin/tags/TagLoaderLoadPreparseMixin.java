@@ -31,7 +31,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Module 48 (default OFF): parallel <em>file parsing</em> for {@link TagLoader#load}.
+ * Module 48 (default ON): parallel <em>file parsing</em> for {@link TagLoader#load}.
  *
  * <p>Only the per-resource JSON/{@link TagFile} parse is moved to the shared bounded worker
  * pool. The vanilla {@code load} loop still runs unmodified and remains the only code that
@@ -114,17 +114,17 @@ public abstract class TagLoaderLoadPreparseMixin {
             if (TagLoaderPreparseHelper.isDiagnosticsEnabled()) {
                 AtmMemOpt.LOGGER.info(
                         "[AtmMemOpt] M48 TagLoader.load pre-parse: files={} preparsed={} replayed={} "
-                                + "redone={} failed={} listingChecks={} listingMismatches={}",
+                                + "redone={} failed={} conditionFallbacks={} listingChecks={} listingMismatches={}",
                         session.totalResources(), session.preParsedCount(), session.replayedCount(),
-                        session.redoneCount(), session.failedCount(), session.listingChecks(),
-                        session.listingMismatches());
+                        session.redoneCount(), session.failedCount(), session.conditionFallbacksCount(),
+                        session.listingChecks(), session.listingMismatches());
             } else {
                 AtmMemOpt.LOGGER.debug(
                         "[AtmMemOpt] M48 TagLoader.load pre-parse: files={} preparsed={} replayed={} "
-                                + "redone={} failed={} listingChecks={} listingMismatches={}",
+                                + "redone={} failed={} conditionFallbacks={} listingChecks={} listingMismatches={}",
                         session.totalResources(), session.preParsedCount(), session.replayedCount(),
-                        session.redoneCount(), session.failedCount(), session.listingChecks(),
-                        session.listingMismatches());
+                        session.redoneCount(), session.failedCount(), session.conditionFallbacksCount(),
+                        session.listingChecks(), session.listingMismatches());
             }
         }
         // Restore the interrupt on exactly the thread whose clear was recorded, and always

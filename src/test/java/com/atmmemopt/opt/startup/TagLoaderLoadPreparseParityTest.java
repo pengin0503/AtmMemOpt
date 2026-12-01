@@ -1,6 +1,7 @@
 package com.atmmemopt.opt.startup;
 
 import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.mojang.serialization.Dynamic;
 import com.mojang.serialization.JsonOps;
@@ -38,6 +39,7 @@ import java.util.TreeMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -633,5 +635,209 @@ class TagLoaderLoadPreparseParityTest {
         assertEquals("a", outcomes.outcomes.get(0).value);
         assertNotNull(outcomes.outcomes.get(1).error);
         assertEquals("b", outcomes.outcomes.get(2).value);
+    }
+
+    @Test
+    void conditionBearingFilesArePrescreenedAndNeverDecodedOnWorkers() throws Exception {
+        // Verify recursive condition detection, including depth cap fail-closed.
+        assertFalse(TagLoaderPreparseSession.containsConditionsKey(
+                JsonParser.parseString("{\"values\":[\"test:a\"]}")));
+        assertTrue(TagLoaderPreparseSession.containsConditionsKey(
+                JsonParser.parseString("{\"neoforge:conditions\":[{\"type\":\"neoforge:true\"}],\"values\":[\"test:a\"]}")));
+        assertTrue(TagLoaderPreparseSession.containsConditionsKey(
+                JsonParser.parseString("{\"values\":[{\"id\":\"test:a\",\"neoforge:conditions\":[]}]}")));
+
+        JsonObject deep = new JsonObject();
+        JsonObject cursor = deep;
+        for (int i = 0; i <= TagLoaderPreparseSession.MAX_CONDITION_SCAN_DEPTH + 2; i++) {
+            JsonObject next = new JsonObject();
+            cursor.add("nested", next);
+            cursor = next;
+        }
+        assertTrue(TagLoaderPreparseSession.containsConditionsKey(deep),
+                "JSON deeper than MAX_CONDITION_SCAN_DEPTH must fail closed to condition-bearing");
+
+        TagLoaderTestFixtures.FakePack pack = new TagLoaderTestFixtures.FakePack("pack");
+        TagLoaderTestFixtures.FakeResourceManager manager =
+                new TagLoaderTestFixtures.FakeResourceManager(DIRECTORY);
+        int normalCount = TagLoaderPreparseHelper.MIN_ENTRIES;
+        for (int i = 0; i < normalCount; i++) {
+            manager.add(file("plain_" + i), new TagLoaderTestFixtures.FileSpec(pack,
+                    TagLoaderTestFixtures.tagFile("test:plain_" + i)));
+        }
+        // Top-level neoforge:conditions
+        manager.add(file("cond_top"), new TagLoaderTestFixtures.FileSpec(pack,
+                "{\"neoforge:conditions\":[{\"type\":\"neoforge:true\"}],\"values\":[\"test:cond_a\"]}"));
+        // Nested neoforge:conditions inside a values entry object
+        manager.add(file("cond_nested"), new TagLoaderTestFixtures.FileSpec(pack,
+                "{\"values\":[{\"id\":\"test:cond_b\",\"required\":false,\"neoforge:conditions\":[{\"type\":\"neoforge:true\"}]}]}"));
+
+        TagLoaderPreparseHelper.resetDiag();
+        AtomicInteger workerCodecCalls = new AtomicInteger();
+        Map<ResourceLocation, List<Resource>> listing = manager.listOnce();
+        TagLoaderPreparseSession session = TagLoaderPreparseSession.build(
+                listing, true, resource -> TagLoaderPreparseSession.parseTagFile(resource, json -> {
+                    workerCodecCalls.incrementAndGet();
+                    return TagFile.CODEC.parse(new Dynamic<>(JsonOps.INSTANCE, json)).getOrThrow();
+                })).session;
+
+        assertNotNull(session);
+        assertEquals(normalCount, workerCodecCalls.get(),
+                "TagFile.CODEC must never be invoked on workers for condition-bearing files");
+        assertEquals(normalCount, session.preParsedCount());
+        assertEquals(2, session.conditionFallbacksCount());
+        assertEquals(2L, TagLoaderPreparseHelper.getConditionFallbacks());
+        assertEquals(0, session.failedCount(),
+                "condition-bearing files are pre-screened, not worker failures");
+
+        TagLoader<String> loader = newLoader();
+        Map<ResourceLocation, List<TagLoader.EntryWithSource>> off = loader.load(manager);
+        Map<ResourceLocation, List<TagLoader.EntryWithSource>> on = replayLoad(manager, session);
+        assertLoadParity(off, on);
+        assertBuildParity(built(loader, off), built(loader, on));
+        assertEquals(normalCount, session.replayedCount());
+        assertEquals(2, session.redoneCount());
+    }
+
+    @Test
+    void multiFileMergeWithoutReplaceOptionalEntriesAndDuplicatesMatchVanilla() throws Exception {
+        TagLoaderTestFixtures.FakePack low = new TagLoaderTestFixtures.FakePack("pack_low");
+        TagLoaderTestFixtures.FakePack high = new TagLoaderTestFixtures.FakePack("pack_high");
+        TagLoaderTestFixtures.FakeResourceManager manager =
+                new TagLoaderTestFixtures.FakeResourceManager(DIRECTORY);
+
+        // Single-file tag
+        manager.add(file("single"), new TagLoaderTestFixtures.FileSpec(low,
+                TagLoaderTestFixtures.tagFile("test:only")));
+        // Multi-file merge WITHOUT replace:true, including duplicate entries across packs
+        manager.add(file("merged"),
+                new TagLoaderTestFixtures.FileSpec(low, TagLoaderTestFixtures.tagFile("test:a", "test:b")),
+                new TagLoaderTestFixtures.FileSpec(high, TagLoaderTestFixtures.tagFile("test:b", "test:c")));
+        // Optional entries: one present, one missing element, one missing tag reference
+        manager.add(file("optional"), new TagLoaderTestFixtures.FileSpec(low,
+                "{\"values\":[{\"id\":\"test:opt_present\",\"required\":false},"
+                        + "{\"id\":\"test:opt_missing\",\"required\":false},"
+                        + "{\"id\":\"#test:opt_missing_tag\",\"required\":false}]}"));
+        // Pad above MIN_ENTRIES
+        for (int i = 0; i < TagLoaderPreparseHelper.MIN_ENTRIES; i++) {
+            manager.add(file("pad_" + i), new TagLoaderTestFixtures.FileSpec(low,
+                    TagLoaderTestFixtures.tagFile("test:p_" + i)));
+        }
+
+        // Loader that treats test:opt_missing as absent so optional resolution is exercised.
+        TagLoader<String> loader = new TagLoader<>(
+                id -> "test:opt_missing".equals(id.toString()) ? Optional.empty() : Optional.of(id.toString()),
+                DIRECTORY);
+
+        Map<ResourceLocation, List<TagLoader.EntryWithSource>> off = loader.load(manager);
+        TagLoaderPreparseSession session = TagLoaderPreparseSession.build(
+                FileToIdConverter.json(DIRECTORY), manager, true).session;
+        assertNotNull(session);
+        Map<ResourceLocation, List<TagLoader.EntryWithSource>> on = replayLoad(manager, session);
+
+        assertLoadParity(off, on);
+        Map<ResourceLocation, Collection<String>> offBuilt = built(loader, off);
+        Map<ResourceLocation, Collection<String>> onBuilt = built(loader, on);
+        assertBuildParity(offBuilt, onBuilt);
+        assertEquals(List.of("test:a", "test:b", "test:c"),
+                new ArrayList<>(onBuilt.get(ResourceLocation.parse("test:merged"))));
+        assertEquals(List.of("test:opt_present"),
+                new ArrayList<>(onBuilt.get(ResourceLocation.parse("test:optional"))));
+    }
+
+    @Test
+    void emptyInputsSubmitNoWorkersAndMatchVanilla() throws Exception {
+        TagLoaderTestFixtures.FakeResourceManager empty =
+                new TagLoaderTestFixtures.FakeResourceManager(DIRECTORY);
+        TagLoaderPreparseHelper.resetDiag();
+
+        TagLoaderPreparseSession.Build build = TagLoaderPreparseSession.build(
+                FileToIdConverter.json(DIRECTORY), empty, true);
+        assertNull(build.session);
+        assertFalse(build.restoreInterrupt);
+        assertEquals(0L, TagLoaderPreparseHelper.getWorkerTasks());
+
+        Map<ResourceLocation, List<TagLoader.EntryWithSource>> off = vanillaLoad(empty);
+        Map<ResourceLocation, List<TagLoader.EntryWithSource>> on = replayLoad(empty, build.session);
+        assertTrue(off.isEmpty());
+        assertLoadParity(off, on);
+    }
+
+    @Test
+    void workerExceptionInjectionFallsBackPerFileAndMatchesVanilla() throws Exception {
+        TagLoaderTestFixtures.FakePack pack = new TagLoaderTestFixtures.FakePack("pack");
+        TagLoaderTestFixtures.FakeResourceManager manager =
+                new TagLoaderTestFixtures.FakeResourceManager(DIRECTORY);
+        for (int i = 0; i < TagLoaderPreparseHelper.MIN_ENTRIES; i++) {
+            manager.add(file("e_" + i), new TagLoaderTestFixtures.FileSpec(pack,
+                    TagLoaderTestFixtures.tagFile("test:e_" + i)));
+        }
+        Map<ResourceLocation, List<Resource>> listing = manager.listOnce();
+        Resource target = listing.get(ResourceLocation.parse(file("e_0"))).get(0);
+
+        TagLoaderPreparseSession session = TagLoaderPreparseSession.build(listing, true, resource -> {
+            if (resource == target) {
+                throw new RuntimeException("synthetic worker failure");
+            }
+            return TagLoaderPreparseSession.parseTagFile(resource);
+        }).session;
+        assertNotNull(session);
+        assertEquals(1, session.failedCount());
+        assertEquals(TagLoaderPreparseHelper.MIN_ENTRIES - 1, session.preParsedCount());
+
+        Map<ResourceLocation, List<TagLoader.EntryWithSource>> off = vanillaLoad(manager);
+        Map<ResourceLocation, List<TagLoader.EntryWithSource>> on = replayLoad(manager, session);
+        assertLoadParity(off, on);
+        assertEquals(TagLoaderPreparseHelper.MIN_ENTRIES - 1, session.replayedCount());
+        assertEquals(1, session.redoneCount());
+    }
+
+    @Test
+    void twoConsecutiveReloadsCarryNoStaleStateAndMatchVanilla() throws Exception {
+        TagLoaderTestFixtures.FakePack pack = new TagLoaderTestFixtures.FakePack("pack");
+        TagLoaderTestFixtures.FakeResourceManager manager =
+                new TagLoaderTestFixtures.FakeResourceManager(DIRECTORY);
+        for (int i = 0; i < TagLoaderPreparseHelper.MIN_ENTRIES; i++) {
+            manager.add(file("r_" + i), new TagLoaderTestFixtures.FileSpec(pack,
+                    TagLoaderTestFixtures.tagFile("test:r_" + i)));
+        }
+        manager.add(file("changing"), new TagLoaderTestFixtures.FileSpec(pack,
+                TagLoaderTestFixtures.tagFile("test:v1")));
+        manager.add(file("removed"), new TagLoaderTestFixtures.FileSpec(pack,
+                TagLoaderTestFixtures.tagFile("test:gone")));
+
+        TagLoader<String> loader = newLoader();
+
+        // Reload 1
+        TagLoaderPreparseSession session1 = TagLoaderPreparseSession.build(
+                FileToIdConverter.json(DIRECTORY), manager, true).session;
+        assertNotNull(session1);
+        Map<ResourceLocation, List<TagLoader.EntryWithSource>> off1 = loader.load(manager);
+        Map<ResourceLocation, List<TagLoader.EntryWithSource>> on1 = replayLoad(manager, session1);
+        assertLoadParity(off1, on1);
+        assertEquals(List.of("test:v1"),
+                new ArrayList<>(built(loader, on1).get(ResourceLocation.parse("test:changing"))));
+
+        // Mutate resources between reloads
+        manager.add(file("changing"), new TagLoaderTestFixtures.FileSpec(pack,
+                TagLoaderTestFixtures.tagFile("test:v2")));
+        manager.remove(file("removed"));
+        manager.add(file("added"), new TagLoaderTestFixtures.FileSpec(pack,
+                TagLoaderTestFixtures.tagFile("test:new")));
+
+        // Reload 2: fresh session, zero stale state from reload 1
+        TagLoaderPreparseSession session2 = TagLoaderPreparseSession.build(
+                FileToIdConverter.json(DIRECTORY), manager, true).session;
+        assertNotNull(session2);
+        Map<ResourceLocation, List<TagLoader.EntryWithSource>> off2 = loader.load(manager);
+        Map<ResourceLocation, List<TagLoader.EntryWithSource>> on2 = replayLoad(manager, session2);
+        assertLoadParity(off2, on2);
+        Map<ResourceLocation, Collection<String>> on2Built = built(loader, on2);
+        assertBuildParity(built(loader, off2), on2Built);
+        assertEquals(List.of("test:v2"),
+                new ArrayList<>(on2Built.get(ResourceLocation.parse("test:changing"))));
+        assertEquals(List.of("test:new"),
+                new ArrayList<>(on2Built.get(ResourceLocation.parse("test:added"))));
+        assertFalse(on2Built.containsKey(ResourceLocation.parse("test:removed")));
     }
 }

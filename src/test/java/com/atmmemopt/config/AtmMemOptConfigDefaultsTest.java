@@ -110,9 +110,9 @@ class AtmMemOptConfigDefaultsTest {
     }
 
     @Test
-    void tagLoaderLoadPreparseDefaultOff() {
-        assertFalse(AtmMemOptConfig.ENABLE_TAG_LOADER_LOAD_PREPARSE.getDefault(),
-                "M48 is experimental and must stay default-OFF until an ON/OFF parity run passes");
+    void tagLoaderLoadPreparseDefaultOn() {
+        assertTrue(AtmMemOptConfig.ENABLE_TAG_LOADER_LOAD_PREPARSE.getDefault(),
+                "M48 is hardened fail-closed (Wave 26) and defaults ON");
         assertFalse(AtmMemOptConfig.ENABLE_TAG_LOADER_LOAD_PREPARSE_DIAGNOSTICS.getDefault(),
                 "M48 fingerprint diagnostics are opt-in and default-OFF");
     }
