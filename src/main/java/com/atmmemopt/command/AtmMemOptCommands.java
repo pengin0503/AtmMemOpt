@@ -264,7 +264,7 @@ public final class AtmMemOptCommands {
 
         boolean m28Cfg = ModList.get().isLoaded("jei") && AtmMemOptConfig.ENABLE_JEI_TYPED_ITEM_STACK_DEDUP.get();
         sendAndLog(source, logBuf, Component.literal(String.format(
-                "M28 (JEI TypedItemStack): %s | plainHits=%d, patchedHits=%d, cache=%d+%d/%d, capRej=%d, evicted=%d, trims=%d, trimPurged=%d, lastTrim=%d->%d",
+                "M28 (JEI TypedItemStack): %s | plainHits=%d, patchedHits=%d, cache=%d+%d/%d, capRej=%d, evicted=%d, trims=%d, trimPurged=%d, lastTrim=%d->%d, shrinks=%d, shrunk=%d, lastShrink=%d->%d, estShrinkFreed=%s",
                 AtmMemOptServerCommands.formatModuleState("M28", m28Cfg),
                 JeiTypedItemStackOptHelper.getPlainHits(),
                 JeiTypedItemStackOptHelper.getPatchedHits(),
@@ -276,7 +276,12 @@ public final class AtmMemOptCommands {
                 JeiTypedItemStackOptHelper.getTrimRuns(),
                 JeiTypedItemStackOptHelper.getTrimPurged(),
                 JeiTypedItemStackOptHelper.getLastTrimBefore(),
-                JeiTypedItemStackOptHelper.getLastTrimAfter()
+                JeiTypedItemStackOptHelper.getLastTrimAfter(),
+                JeiTypedItemStackOptHelper.getShrinkRuns(),
+                JeiTypedItemStackOptHelper.getShrinkEvicted(),
+                JeiTypedItemStackOptHelper.getLastShrinkBefore(),
+                JeiTypedItemStackOptHelper.getLastShrinkAfter(),
+                fmtMB(JeiTypedItemStackOptHelper.getEstimatedShrinkBytesFreed())
         )).withStyle(ChatFormatting.GREEN));
 
         // M35 is emitted once, by appendCommonModulesStatus() above (shared with the server

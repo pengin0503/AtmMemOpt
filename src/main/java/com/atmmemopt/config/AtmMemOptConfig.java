@@ -676,7 +676,7 @@ public final class AtmMemOptConfig {
                 .define("enableBiomeLookupCache", true);
 
         ENABLE_POST_LOAD_CACHE_TRIM = builder
-                .comment("Modules 12/28 ([RAM]): Trim provably dead weak references from the M12 (ResourceLocation) and M28 (JEI TypedItemStack) intern caches at post-load/registration-end lifecycle points. Default true (dead-reference-only trim has zero behavior change). When false, no trim fires while M12/M28 interning stays active. Applied on config reload.")
+                .comment("Modules 12/28 ([RAM]): Trim dead weak references and shrink cold (one-shot / untouched-in-epoch) entries from the M12 (ResourceLocation) and M28 (JEI TypedItemStack) intern caches at post-load/registration-end lifecycle points. Default true. When false, no trim or shrink fires while M12/M28 interning stays active. Applied on config reload.")
                 .define("enablePostLoadCacheTrim", true);
 
         builder.pop();

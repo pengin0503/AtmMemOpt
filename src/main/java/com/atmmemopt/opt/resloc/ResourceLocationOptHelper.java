@@ -8,6 +8,7 @@ import java.lang.ref.ReferenceQueue;
 import java.lang.ref.WeakReference;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.LongAdder;
 
 /**
@@ -30,6 +31,21 @@ public final class ResourceLocationOptHelper {
     private static final LongAdder NAMESPACE_EVICTIONS = new LongAdder();
     private static final LongAdder TRIM_RUNS = new LongAdder();
     private static final LongAdder TRIM_PURGED = new LongAdder();
+    private static final LongAdder SHRINK_RUNS = new LongAdder();
+    private static final LongAdder SHRINK_EVICTED = new LongAdder();
+
+    /**
+     * Conservative per-entry metadata size estimate (KeyedResLocRef ~64 B from Spark heap
+     * summary; excludes CHM Node overhead so reported savings never over-estimate).
+     */
+    private static final long ESTIMATED_BYTES_PER_ENTRY = 64L;
+
+    /**
+     * Monotonic epoch counter for cold-entry detection. Entries start with lastHitEpoch = 0
+     * on insertion and are stamped with CURRENT_EPOCH on any cache hit. At shrink time, any
+     * entry with lastHitEpoch < currentEpoch had zero hits in the current epoch and is evicted.
+     */
+    private static final AtomicInteger CURRENT_EPOCH = new AtomicInteger(1);
 
     /** Reusable lookup key so cache hits do not allocate a key per call. */
     private static final ThreadLocal<LookupKey> LOOKUP_KEY = ThreadLocal.withInitial(LookupKey::new);
@@ -38,12 +54,14 @@ public final class ResourceLocationOptHelper {
     private static volatile int cachedMaxNamespaceEntries = 4096;
     private static volatile boolean configLoaded = false;
     private static volatile boolean conservativeCache = false;
-    /** Runtime mirror of RAM + M12 + enablePostLoadCacheTrim; trim is a no-op when false. */
+    /** Runtime mirror of RAM + M12 + enablePostLoadCacheTrim; trim/shrink is a no-op when false. */
     private static volatile boolean trimEnabled = true;
-    /** Active-burst guard: trim is a no-op while a reload burst is in flight. */
+    /** Active-burst guard: trim/shrink is a no-op while a reload burst is in flight. */
     private static volatile boolean reloadActive = false;
     private static volatile int lastTrimBefore = 0;
     private static volatile int lastTrimAfter = 0;
+    private static volatile int lastShrinkBefore = 0;
+    private static volatile int lastShrinkAfter = 0;
 
     static {
         NAMESPACE_CACHE.put(ResourceLocation.DEFAULT_NAMESPACE, ResourceLocation.DEFAULT_NAMESPACE);
@@ -147,6 +165,7 @@ public final class ResourceLocationOptHelper {
         if (fastRef != null) {
             ResourceLocation cached = fastRef.get();
             if (cached != null) {
+                fastRef.touch(CURRENT_EPOCH.get());
                 if (cached != rl) {
                     INSTANCE_HITS.increment();
                 }
@@ -167,6 +186,7 @@ public final class ResourceLocationOptHelper {
             if (existingRef != null) {
                 ResourceLocation cached = existingRef.get();
                 if (cached != null) {
+                    existingRef.touch(CURRENT_EPOCH.get());
                     if (cached != rl) {
                         INSTANCE_HITS.increment();
                     }
@@ -238,6 +258,61 @@ public final class ResourceLocationOptHelper {
         lastTrimBefore = before;
         lastTrimAfter = after;
         return purged;
+    }
+
+    /**
+     * Cold-entry shrink for post-load/reload completion.
+     *
+     * <p>Evicts entries with {@code lastHitEpoch < currentEpoch} — i.e., one-shot entries
+     * inserted during the load burst that were never looked up again, or entries untouched
+     * across an entire epoch. Any entry looked up during the current epoch has
+     * {@code lastHitEpoch == currentEpoch} and is retained.
+     *
+     * <p>Correctness proof:
+     * <ul>
+     *   <li>M12 is a pure interning/dedup cache: a miss recomputes/retains an equal
+     *       {@link ResourceLocation}, so evicting a cold entry never affects correctness.</li>
+     *   <li>Removal uses {@code CACHE.computeIfPresent} with strict reference identity
+     *       ({@code v == ref}) and a re-check of {@code v.lastHitEpoch < epoch} under the
+     *       CHM bin lock, so a concurrent {@code intern()} replacement or concurrent hit
+     *       cannot be lost or corrupted.</li>
+     *   <li>Never runs while {@code reloadActive} is true or {@code trimEnabled} is false.</li>
+     * </ul>
+     *
+     * @return number of cold entries evicted (0 when trim is disabled or a reload burst is active)
+     */
+    public static int shrinkColdEntries() {
+        if (!trimEnabled || reloadActive) {
+            return 0;
+        }
+        int epoch = CURRENT_EPOCH.get();
+        int before = CACHE.size();
+        int evicted = 0;
+        for (Map.Entry<LocKey, KeyedResLocRef> entry : CACHE.entrySet()) {
+            KeyedResLocRef value = entry.getValue();
+            if (value.lastHitEpoch < epoch && removeResLocIfCold(value, epoch)) {
+                evicted++;
+            }
+        }
+        CURRENT_EPOCH.compareAndSet(epoch, epoch == Integer.MAX_VALUE ? 1 : epoch + 1);
+        int after = CACHE.size();
+        SHRINK_RUNS.increment();
+        SHRINK_EVICTED.add(evicted);
+        lastShrinkBefore = before;
+        lastShrinkAfter = after;
+        return evicted;
+    }
+
+    private static boolean removeResLocIfCold(KeyedResLocRef ref, int epoch) {
+        final boolean[] removed = {false};
+        CACHE.computeIfPresent(ref, (k, v) -> {
+            if (v == ref && v.lastHitEpoch < epoch) {
+                removed[0] = true;
+                return null;
+            }
+            return v;
+        });
+        return removed[0];
     }
 
     /** Drains cleared refs from the queue and returns the number of cache entries removed. */
@@ -336,6 +411,26 @@ public final class ResourceLocationOptHelper {
         return lastTrimAfter;
     }
 
+    public static long getShrinkRuns() {
+        return SHRINK_RUNS.sum();
+    }
+
+    public static long getShrinkEvicted() {
+        return SHRINK_EVICTED.sum();
+    }
+
+    public static int getLastShrinkBefore() {
+        return lastShrinkBefore;
+    }
+
+    public static int getLastShrinkAfter() {
+        return lastShrinkAfter;
+    }
+
+    public static long getEstimatedShrinkBytesFreed() {
+        return SHRINK_EVICTED.sum() * ESTIMATED_BYTES_PER_ENTRY;
+    }
+
     /**
      * Common view of a cache key: the immutable stored KeyedResLocRef and the mutable lookup probe
      * compare through this type so equals() is symmetric in both directions.
@@ -358,12 +453,20 @@ public final class ResourceLocationOptHelper {
         final String namespace;
         final String path;
         final int hash;
+        /** 0 = never hit since insertion; otherwise the CURRENT_EPOCH of the most recent hit. */
+        volatile int lastHitEpoch;
 
         KeyedResLocRef(String namespace, String path, ResourceLocation referent, ReferenceQueue<ResourceLocation> queue) {
             super(referent, queue);
             this.namespace = namespace;
             this.path = path;
             this.hash = 31 * namespace.hashCode() + path.hashCode();
+        }
+
+        void touch(int epoch) {
+            if (lastHitEpoch != epoch) {
+                lastHitEpoch = epoch;
+            }
         }
 
         @Override
