@@ -1,5 +1,7 @@
 package com.atmmemopt.opt.startup;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -69,7 +71,11 @@ public final class DataMapPreparseSession {
                 || identityKeys.size() != parsed.size()) {
             return false;
         }
-        Unit unit = new Unit(identityKeys.toArray(), List.copyOf(parsed));
+        // Null-tolerant copy: List.copyOf would throw on a null element, and a buggy
+        // codec can legitimately decode to null. A null value is stored, never trusted
+        // for replay without the caller's error checks.
+        Unit unit = new Unit(identityKeys.toArray(),
+                Collections.unmodifiableList(new ArrayList<>(parsed)));
         units.computeIfAbsent(registryKey, ignored -> new IdentityHashMap<>()).put(attachmentType, unit);
         return true;
     }

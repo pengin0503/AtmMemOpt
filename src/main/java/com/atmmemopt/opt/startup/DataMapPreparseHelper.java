@@ -165,9 +165,14 @@ public final class DataMapPreparseHelper {
                     Outcome<T>[] slots = new Outcome[end - start];
                     for (int k = 0; k < slots.length; k++) {
                         if (Thread.currentThread().isInterrupted()) {
-                            slots[k] = Outcome.fail(
-                                    new InterruptedException("DataMap preparse worker interrupted"), true);
-                            continue;
+                            // Fill the rest at once and stop: every remaining slot
+                            // fails identically, so iterating further only re-checks
+                            // a flag that will stay set.
+                            for (int j = k; j < slots.length; j++) {
+                                slots[j] = Outcome.fail(
+                                        new InterruptedException("DataMap preparse worker interrupted"), true);
+                            }
+                            break;
                         }
                         Input<T> input = inputs.get(start + k);
                         try {
@@ -214,7 +219,9 @@ public final class DataMapPreparseHelper {
                         pending.cancel(false);
                     }
                 }
-                for (int i = start; i < end; i++) {
+                // Fill every remaining input, not just this chunk, so the
+                // outcomes.size() == inputs.size() invariant holds even on abort.
+                for (int i = start; i < n; i++) {
                     outcomes.add(Outcome.fail(ie, true));
                 }
                 // Leave the interrupt flag clear until the caller's vanilla path has finished,

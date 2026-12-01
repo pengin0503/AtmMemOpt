@@ -307,6 +307,8 @@ class DataMapPreparseParityTest {
             DataMapPreparseHelper.Batch<Optional<String>> batch =
                     DataMapPreparseHelper.parseAll(inputs, true);
             assertTrue(batch.interrupted, "an already-interrupted caller aborts the batch");
+            assertEquals(inputs.size(), batch.outcomes.size(),
+                    "outcomes stay aligned with inputs even when interrupted");
             assertFalse(Thread.currentThread().isInterrupted(),
                     "the flag is left clear so the caller's vanilla load can finish");
         } finally {
